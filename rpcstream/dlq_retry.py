@@ -5,10 +5,38 @@ import os
 import time
 
 from rpcstream.app_runtime import build_runtime_stack
-from rpcstream.ingestion.dlq import retry_delay_ms, should_retry_record
+from rpcstream.ingestion.dlq import (
+    RETRYABLE_STATUSES,
+    retry_delay_ms,
+    should_retry_record,
+)
 from rpcstream.sinks.kafka.dlq import UnifiedDlqKafkaClient
 
 DEFAULT_RETRY_GROUP = "rpcstream-dlq-retry"
+
+# Upper bound for waiting on a record whose next_retry_at lies in the
+# future (see the wait-for-due branch below). Legitimate delays are
+# seconds-scale (compute_next_retry_at backs off from ~1s); the cap only
+# guards against wedging the serial loop on a garbage far-future timestamp.
+# Exposed at module level so tests can shrink it.
+DLQ_MAX_DUE_WAIT_MS = 60_000
+
+
+def _is_only_waiting_on_due_time(record: dict) -> bool:
+    """True when the record is retryable in every respect except that its
+    next_retry_at lies in the future. Such records must NOT be committed
+    as skipped: committing advances past them and they are never revisited.
+    (2026-09-16 incident: 38 fresh records skipped this way and lost.)"""
+    if record.get("status") not in RETRYABLE_STATUSES:
+        return False
+    retry_count = int(record.get("retry_count") or 0)
+    max_retry = int(record.get("max_retry") or 0)
+    if retry_count >= max_retry:
+        return False
+    due_at = record.get("next_retry_at")
+    if due_at in (None, 0):
+        return False
+    return int(due_at) > int(time.time() * 1000)
 
 
 async def run_dlq_retry(
@@ -78,6 +106,7 @@ async def run_dlq_retry(
     # makes a wedged/idle loop visible even when the DLQ is quiet.
     HEARTBEAT_INTERVAL_SEC = 300.0
     stats = {"polled": 0, "retried": 0, "succeeded": 0, "failed": 0,
+             "due_waits": 0,
              "skipped_not_retryable": 0, "skipped_foreign_entity": 0,
              "skipped_resolved": 0}
     last_heartbeat = time.monotonic()
@@ -121,20 +150,51 @@ async def run_dlq_retry(
             stats["polled"] += 1
             record = message.value
             if not should_retry_record(record):
-                stats["skipped_not_retryable"] += 1
-                stack.logger.warn(
-                    "dlq.retry_skipped_not_retryable",
-                    entity=record.get("entity"),
-                    cursor=record.get("cursor"),
-                    stage=record.get("stage"),
-                    status=record.get("status"),
-                    retry_count=record.get("retry_count", 0),
-                    max_retry=record.get("max_retry", 0),
-                    next_retry_at=record.get("next_retry_at"),
-                )
-                client.commit(message)
-                maybe_heartbeat()
-                continue
+                if _is_only_waiting_on_due_time(record):
+                    # Not-due-yet is transient: wait for the due time and
+                    # then process WITHOUT committing. Committing here would
+                    # advance past the record and lose it forever.
+                    delay_ms = retry_delay_ms(record)
+                    wait_ms = min(delay_ms, DLQ_MAX_DUE_WAIT_MS)
+                    stats["due_waits"] += 1
+                    stack.logger.info(
+                        "dlq.retry_waiting_for_due",
+                        entity=record.get("entity"),
+                        cursor=record.get("cursor"),
+                        wait_ms=wait_ms,
+                        next_retry_at=record.get("next_retry_at"),
+                    )
+                    await asyncio.sleep(wait_ms / 1000.0)
+                    if not should_retry_record(record):
+                        # Still not due after the capped wait (clock skew or
+                        # garbage far-future timestamp): give up loudly
+                        # rather than wedging the loop, but count it.
+                        stats["skipped_not_retryable"] += 1
+                        stack.logger.warn(
+                            "dlq.retry_skipped_due_wait_exceeded",
+                            entity=record.get("entity"),
+                            cursor=record.get("cursor"),
+                            next_retry_at=record.get("next_retry_at"),
+                        )
+                        client.commit(message)
+                        maybe_heartbeat()
+                        continue
+                    # Due now: fall through to normal processing below.
+                else:
+                    stats["skipped_not_retryable"] += 1
+                    stack.logger.warn(
+                        "dlq.retry_skipped_not_retryable",
+                        entity=record.get("entity"),
+                        cursor=record.get("cursor"),
+                        stage=record.get("stage"),
+                        status=record.get("status"),
+                        retry_count=record.get("retry_count", 0),
+                        max_retry=record.get("max_retry", 0),
+                        next_retry_at=record.get("next_retry_at"),
+                    )
+                    client.commit(message)
+                    maybe_heartbeat()
+                    continue
 
             record_entities = {e for e in (record.get("entity") or "").split(",") if e}
             if not record_entities <= own_entities:

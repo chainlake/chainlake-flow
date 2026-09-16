@@ -177,3 +177,59 @@ def test_dlq_retry_logs_not_retryable_skip(monkeypatch):
                       if args[0] == "dlq.retry_skipped_not_retryable"][0]
     assert skipped_kwargs["cursor"] == 1
     assert skipped_kwargs["status"] == "pending"
+
+
+def test_dlq_retry_waits_for_due_instead_of_skipping(monkeypatch):
+    """A record whose only blocker is a future next_retry_at must be waited
+    on and then retried -- not committed as skipped. (2026-09-16: 38 fresh
+    records were skipped-not-due within ~1s of production, committed, and
+    lost forever.)"""
+    import time as time_mod
+
+    engine = FakeEngine()
+    stack = FakeStack(engine)
+    monkeypatch.setattr(dlq_retry, "build_runtime_stack", lambda **kwargs: stack)
+
+    due_at = int(time_mod.time() * 1000) + 80
+    records = [
+        {"entity": "block", "cursor": 9, "stage": "rpc", "status": "pending",
+         "retry_count": 0, "max_retry": 3, "next_retry_at": due_at},
+    ]
+    fake_client = FakeDlqClient([FakeMessage(r) for r in records])
+    monkeypatch.setattr(dlq_retry, "UnifiedDlqKafkaClient", lambda **kwargs: fake_client)
+
+    with pytest.raises(_StopLoop):
+        asyncio.run(dlq_retry.run_dlq_retry(config={}))
+
+    assert [r["cursor"] for r in engine.retried] == [9]
+    assert [r["cursor"] for r in engine.resolved] == [9]
+    assert len(fake_client.committed) == 1
+
+
+def test_dlq_retry_caps_far_future_due_wait(monkeypatch):
+    """A garbage far-future next_retry_at must not wedge the serial loop:
+    the wait is capped, then the record is skipped loudly and committed."""
+    import time as time_mod
+
+    engine = FakeEngine()
+    stack = FakeStack(engine)
+    logger = RecordingLogger()
+    stack.logger = logger
+    monkeypatch.setattr(dlq_retry, "build_runtime_stack", lambda **kwargs: stack)
+    monkeypatch.setattr(dlq_retry, "DLQ_MAX_DUE_WAIT_MS", 50)
+
+    records = [
+        {"entity": "block", "cursor": 10, "stage": "rpc", "status": "pending",
+         "retry_count": 0, "max_retry": 3,
+         "next_retry_at": int(time_mod.time() * 1000) + 10 ** 12},
+    ]
+    fake_client = FakeDlqClient([FakeMessage(r) for r in records])
+    monkeypatch.setattr(dlq_retry, "UnifiedDlqKafkaClient", lambda **kwargs: fake_client)
+
+    with pytest.raises(_StopLoop):
+        asyncio.run(dlq_retry.run_dlq_retry(config={}))
+
+    assert engine.retried == []
+    assert len(fake_client.committed) == 1
+    warn_names = [args[0] for args, _ in logger.warns]
+    assert "dlq.retry_skipped_due_wait_exceeded" in warn_names
