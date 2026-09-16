@@ -127,3 +127,53 @@ def test_dlq_retry_skips_already_resolved_cursor(monkeypatch):
     assert [r["entity"] for r in engine.retried] == ["block"]
     assert [r["entity"] for r in engine.resolved] == ["block", "log"]
     assert len(fake_client.committed) == 2
+
+
+class RecordingLogger:
+    def __init__(self):
+        self.infos = []
+        self.warns = []
+
+    def info(self, *args, **kwargs):
+        self.infos.append((args, kwargs))
+
+    def warn(self, *args, **kwargs):
+        self.warns.append((args, kwargs))
+
+
+def test_dlq_retry_logs_not_retryable_skip(monkeypatch):
+    """Regression test for the 2026-09-16 incident: the worker silently
+    committed 719 pending DLQ records (consumer lag stayed 0, zero log lines
+    in 5 days) because the not-retryable and foreign-entity skip paths
+    committed without logging. Every skip must now warn with the record
+    identity so a dead retry loop can never look healthy again."""
+    engine = FakeEngine()
+    stack = FakeStack(engine)
+    logger = RecordingLogger()
+    stack.logger = logger
+    monkeypatch.setattr(dlq_retry, "build_runtime_stack", lambda **kwargs: stack)
+
+    records = [
+        # exhausted budget -> not retryable
+        {"entity": "block", "cursor": 1, "stage": "rpc", "status": "pending",
+         "retry_count": 3, "max_retry": 3, "next_retry_at": None},
+        # foreign shard entity
+        {"entity": "nope", "cursor": 2, "stage": "rpc", "status": "pending",
+         "retry_count": 0, "max_retry": 3, "next_retry_at": None},
+    ]
+    fake_client = FakeDlqClient([FakeMessage(r) for r in records])
+    monkeypatch.setattr(dlq_retry, "UnifiedDlqKafkaClient", lambda **kwargs: fake_client)
+
+    with pytest.raises(_StopLoop):
+        asyncio.run(dlq_retry.run_dlq_retry(config={}))
+
+    assert engine.retried == []
+    assert len(fake_client.committed) == 2
+    warn_names = [args[0] for args, _ in logger.warns]
+    assert "dlq.retry_skipped_not_retryable" in warn_names
+    assert "dlq.retry_skipped_foreign_entity" in warn_names
+    # skip warnings carry the record identity for triage
+    skipped_kwargs = [kw for args, kw in logger.warns
+                      if args[0] == "dlq.retry_skipped_not_retryable"][0]
+    assert skipped_kwargs["cursor"] == 1
+    assert skipped_kwargs["status"] == "pending"
