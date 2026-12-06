@@ -1,22 +1,44 @@
+# Chainlake Flow runtime config -- single file for all sinks.
+#
+# Sink selector (`sink:` below): "kafka" writes Avro to Kafka topics,
+# "parquet_s3" writes Parquet objects to S3-compatible storage. The kafka
+# and s3 sections coexist; only the selected sink is connected at runtime.
+# Target selection never needs a second pipeline file.
+#
+# Local docker (SeaweedFS, no Kafka):
+#   S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin \
+#     docker compose -f docker-compose.seaweedfs.yml up -d --build
+# Browse objects at http://localhost:8888 (filer file browser, no login),
+# bucket "lakehouse", prefix "raw/chain=<chain>-<network>/...".
 logLevel: info
+
+# Sink selector: "kafka" or "parquet_s3".
+sink: parquet_s3
 
 pipeline:
   from: "checkpoint"
 
 chain:
-  name: "bsc"
+  name: "ethereum"
   network: "mainnet"
 
 entities:
   - "block"
   - "transaction"
-  #- "log"
   - "token_transfer"
-  #- "trace" 
+  - "log"
+  #- "trace"
 
 erpc:
   project_id: main
-  base_url: http://clv001:30041 # endpoint: "http://erpc-service.erpc.svc:4000/main/evm/56"
+  # Compose-local eRPC gateway (docker-compose.seaweedfs.yml -> erpc service).
+  # rpcstream runs with network_mode: host, so localhost:4000 is the
+  # published eRPC port. Full RPC path becomes
+  # http://localhost:4000/main/evm/1.
+  # Override with ERPC_BASE_URL env (see rpcstream/config/builder.py), e.g.
+  # a fast remote gateway over tailnet: ERPC_BASE_URL=http://clv001:30041.
+  # K8s production endpoint: "http://erpc-service.erpc.svc:4000/main/evm/56".
+  base_url: http://localhost:4000
   timeout_sec: 10
   max_retries: 1
   inflight:
@@ -42,15 +64,42 @@ engine:
   # 1   = serial: single worker, strict per-block order (matches eos_enabled).
   # N>1 = fixed: N long-lived workers, independent of scheduler dynamics.
   concurrency: 0
-  # Kafka produce travels over the clv001<->clh001 tunnel (~74ms RTT), so a
-  # 10s delivery window was too tight and flagged healthy cursors as failed.
-  sink_failure_timeout_sec: 30
+  # NOTE (parquet_s3): delivery futures resolve on enqueue; durability is
+  # enforced at checkpoint time (send_checkpoint flushes first), so the engine
+  # never blocks on flush and sink_inflight_cursors rarely binds. Keep modest.
+  # NOTE (kafka): produce travels over long-haul links in some deployments;
+  # raise sink_failure_timeout_sec if healthy cursors get flagged failed.
+  sink_failure_timeout_sec: 300
   sink_cooldown_sec: 15
+  # Max cursors concurrently in the sink pipeline (enqueued but not yet
+  # delivery-confirmed). Bounds sink-queue depth so a slow-but-alive sink is
+  # backpressured at the cursor boundary instead of filling the queue.
+  sink_inflight_cursors: 10
 
 tracker:
   # ratio of the chain block interval used to poll head updates
   poll_interval: 0.5 # default is 50% of interval_seconds from chain_profiels.yaml
-  websocket_url: wss://bsc-rpc.publicnode.com
+  websocket_url: wss://ethereum-rpc.publicnode.com
+
+# Object-storage sink (parquet_s3). Secrets come from S3_ACCESS_KEY /
+# S3_SECRET_KEY env vars; values here are non-secret defaults.
+s3:
+  endpoint: http://localhost:9000
+  bucket: lakehouse
+  prefix: raw
+  access_key_env: S3_ACCESS_KEY
+  secret_key_env: S3_SECRET_KEY
+  region: us-east-1
+  use_ssl: false
+  # Flush policy: first trigger wins.
+  #   - realtime (BSC ~3s/block): time trigger dominates -> one file per
+  #     entity every ~60s. Downstream bronze compacts these.
+  #   - backfill (fast catch-up): block/row triggers dominate -> large files.
+  flush_max_blocks: 600
+  flush_interval_sec: 60
+  flush_max_rows: 500_000
+  # Local JSON checkpoint (docker volume); mirrored to S3 _checkpoint/ prefix.
+  checkpoint_path: /app/data/checkpoint.json
 
 kafka:
   # ── Connection examples ─────────────────────────────────────────────────────

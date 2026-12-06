@@ -1,0 +1,261 @@
+    upstreams:
+      - id: eth-0xrpc-io
+        endpoint: https://0xrpc.io/eth
+        evm:
+          chainId: 1
+      - id: eth-1rpc-io
+        endpoint: https://1rpc.io/eth
+        evm:
+          chainId: 1
+      - id: eth-api-zan-top
+        endpoint: https://api.zan.top/eth-mainnet
+        evm:
+          chainId: 1
+      - id: eth-core-gashawk-io
+        endpoint: https://core.gashawk.io/rpc
+        evm:
+          chainId: 1
+      - id: eth-eth-mainnet-nodereal-io
+        endpoint: https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7
+        evm:
+          chainId: 1
+      - id: eth-eth-mainnet-public-blastapi-io
+        endpoint: https://eth-mainnet.public.blastapi.io
+        evm:
+          chainId: 1
+      - id: eth-eth-mainnet-rpcfast-com
+        endpoint: https://eth-mainnet.rpcfast.com?api_key=xbhWBI1Wkguk8SNMu1bvvLurPGLXmgwYeC4S6g2H7WdwFigZSmPWVZRxrskEQwIf
+        evm:
+          chainId: 1
+      - id: eth-eth-api-onfinality-io
+        endpoint: https://eth.api.onfinality.io/public
+        evm:
+          chainId: 1
+      - id: eth-eth-blockrazor-xyz
+        endpoint: https://eth.blockrazor.xyz
+        evm:
+          chainId: 1
+      - id: eth-eth-drpc-org
+        endpoint: https://eth.drpc.org
+        evm:
+          chainId: 1
+      - id: eth-eth-llamarpc-com
+        endpoint: https://eth.llamarpc.com
+        evm:
+          chainId: 1
+      - id: eth-eth-meowrpc-com
+        endpoint: https://eth.meowrpc.com
+        evm:
+          chainId: 1
+      - id: eth-eth-merkle-io
+        endpoint: https://eth.merkle.io
+        evm:
+          chainId: 1
+      - id: eth-eth-rpc-blxrbdn-com
+        endpoint: https://eth.rpc.blxrbdn.com
+        evm:
+          chainId: 1
+      - id: eth-eth1-lava-build
+        endpoint: https://eth1.lava.build
+        evm:
+          chainId: 1
+      - id: eth-ethereum-mainnet-gateway-tatum-io
+        endpoint: https://ethereum-mainnet.gateway.tatum.io
+        evm:
+          chainId: 1
+      - id: eth-ethereum-public-nodies-app
+        endpoint: https://ethereum-public.nodies.app
+        evm:
+          chainId: 1
+      - id: eth-ethereum-rpc-publicnode-com
+        endpoint: https://ethereum-rpc.publicnode.com
+        evm:
+          chainId: 1
+      - id: eth-ethereum-public-blockpi-network
+        endpoint: https://ethereum.public.blockpi.network/v1/rpc/public
+        evm:
+          chainId: 1
+      - id: eth-ethereum-rpc-subquery-network
+        endpoint: https://ethereum.rpc.subquery.network/public
+        evm:
+          chainId: 1
+      - id: eth-gateway-tenderly-co
+        endpoint: https://gateway.tenderly.co/public/mainnet
+        evm:
+          chainId: 1
+      - id: eth-go-getblock-io
+        endpoint: https://go.getblock.io/aefd01aa907c4805ba3c00a9e5b48c6b
+        evm:
+          chainId: 1
+      - id: eth-mainnet-gateway-tenderly-co
+        endpoint: https://mainnet.gateway.tenderly.co
+        evm:
+          chainId: 1
+      - id: eth-openapi-bitstack-com
+        endpoint: https://openapi.bitstack.com/v1/wNFxbiJyQsSeLrX8RRCHi7NpRxrlErZk/DjShIqLishPCTB9HiMkPHXjUM9CNM9Na/ETH/mainnet
+        evm:
+          chainId: 1
+      - id: eth-rpc-eth-gateway-fm
+        endpoint: https://rpc.eth.gateway.fm
+        evm:
+          chainId: 1
+      - id: eth-rpc-flashbots-net
+        endpoint: https://rpc.flashbots.net
+        evm:
+          chainId: 1
+      - id: eth-rpc-flashbots-net-2
+        endpoint: https://rpc.flashbots.net/fast
+        evm:
+          chainId: 1
+      - id: eth-rpc-mevblocker-io
+        endpoint: https://rpc.mevblocker.io
+        evm:
+          chainId: 1
+      - id: eth-rpc-mevblocker-io-2
+        endpoint: https://rpc.mevblocker.io/fast
+        evm:
+          chainId: 1
+      - id: eth-rpc-mevblocker-io-3
+        endpoint: https://rpc.mevblocker.io/fullprivacy
+        evm:
+          chainId: 1
+      - id: eth-rpc-mevblocker-io-4
+        endpoint: https://rpc.mevblocker.io/noreverts
+        evm:
+          chainId: 1
+      - id: eth-singapore-rpc-blxrbdn-com
+        endpoint: https://singapore.rpc.blxrbdn.com
+        evm:
+          chainId: 1
+      - id: eth-uk-rpc-blxrbdn-com
+        endpoint: https://uk.rpc.blxrbdn.com
+        evm:
+          chainId: 1
+      - id: eth-virginia-rpc-blxrbdn-com
+        endpoint: https://virginia.rpc.blxrbdn.com
+        evm:
+          chainId: 1
+      - id: chain56-0-48-club
+        endpoint: https://0.48.club
+        evm:
+          chainId: 56
+      - id: chain56-1rpc-io
+        endpoint: https://1rpc.io/bnb
+        evm:
+          chainId: 56
+      - id: chain56-56-rpc-thirdweb-com
+        endpoint: https://56.rpc.thirdweb.com
+        evm:
+          chainId: 56
+      - id: chain56-api-zan-top
+        endpoint: https://api.zan.top/bsc-mainnet
+        evm:
+          chainId: 56
+      - id: chain56-binance-smart-chain-public-nodies-app
+        endpoint: https://binance-smart-chain-public.nodies.app
+        evm:
+          chainId: 56
+      - id: chain56-binance-nodereal-io
+        endpoint: https://binance.nodereal.io
+        evm:
+          chainId: 56
+      - id: chain56-bnb-api-onfinality-io
+        endpoint: https://bnb.api.onfinality.io/public
+        evm:
+          chainId: 56
+      - id: chain56-bnb-rpc-subquery-network
+        endpoint: https://bnb.rpc.subquery.network/public
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed-bnbchain-org
+        endpoint: https://bsc-dataseed.bnbchain.org
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed1-bnbchain-org
+        endpoint: https://bsc-dataseed1.bnbchain.org
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed1-defibit-io
+        endpoint: https://bsc-dataseed1.defibit.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed1-ninicoin-io
+        endpoint: https://bsc-dataseed1.ninicoin.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed2-bnbchain-org
+        endpoint: https://bsc-dataseed2.bnbchain.org
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed2-defibit-io
+        endpoint: https://bsc-dataseed2.defibit.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed2-ninicoin-io
+        endpoint: https://bsc-dataseed2.ninicoin.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed3-bnbchain-org
+        endpoint: https://bsc-dataseed3.bnbchain.org
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed3-defibit-io
+        endpoint: https://bsc-dataseed3.defibit.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed3-ninicoin-io
+        endpoint: https://bsc-dataseed3.ninicoin.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed4-bnbchain-org
+        endpoint: https://bsc-dataseed4.bnbchain.org
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed4-defibit-io
+        endpoint: https://bsc-dataseed4.defibit.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-dataseed4-ninicoin-io
+        endpoint: https://bsc-dataseed4.ninicoin.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-mainnet-nodereal-io
+        endpoint: https://bsc-mainnet.nodereal.io/v1/64a9df0874fb4a93b9d0a3849de012d3
+        evm:
+          chainId: 56
+      - id: chain56-bsc-mainnet-public-blastapi-io
+        endpoint: https://bsc-mainnet.public.blastapi.io
+        evm:
+          chainId: 56
+      - id: chain56-bsc-mainnet-rpcfast-com
+        endpoint: https://bsc-mainnet.rpcfast.com?api_key=xbhWBI1Wkguk8SNMu1bvvLurPGLXmgwYeC4S6g2H7WdwFigZSmPWVZRxrskEQwIf
+        evm:
+          chainId: 56
+      - id: chain56-bsc-rpc-publicnode-com
+        endpoint: https://bsc-rpc.publicnode.com
+        evm:
+          chainId: 56
+      - id: chain56-bsc-blockrazor-xyz
+        endpoint: https://bsc.blockrazor.xyz
+        evm:
+          chainId: 56
+      - id: chain56-bsc-drpc-org
+        endpoint: https://bsc.drpc.org
+        evm:
+          chainId: 56
+      - id: chain56-bsc-meowrpc-com
+        endpoint: https://bsc.meowrpc.com
+        evm:
+          chainId: 56
+      - id: chain56-bsc-rpc-blxrbdn-com
+        endpoint: https://bsc.rpc.blxrbdn.com
+        evm:
+          chainId: 56
+      - id: chain56-go-getblock-io
+        endpoint: https://go.getblock.io/cc778cdbdf5c4b028ec9456e0e6c0cf3
+        evm:
+          chainId: 56
+      - id: chain56-rpc-bsc-48-club
+        endpoint: https://rpc-bsc.48.club
+        evm:
+          chainId: 56

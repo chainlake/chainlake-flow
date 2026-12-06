@@ -1,0 +1,125 @@
+# One-command realtime BSC -> S3 Parquet, no Kafka.
+#
+#   S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin \
+#     docker compose -f docker-compose.seaweedfs.yml up -d --build
+#   docker compose -f docker-compose.seaweedfs.yml logs -f rpcstream
+#   docker compose -f docker-compose.seaweedfs.yml down        # stop
+#   docker compose -f docker-compose.seaweedfs.yml down -v    # stop + wipe data
+#
+# This starts three services:
+#   - erpc      official ghcr.io/erpc/erpc gateway (free public BSC upstreams,
+#               see erpc.yaml) on http://localhost:4000
+#   - seaweed   SeaweedFS S3-compatible storage (bucket "lakehouse") on
+#               http://localhost:9000, filer file-browser UI on :8888.
+#               Any S3-compatible store works here (MinIO, RustFS, ...):
+#               rpcstream/Spark/dbt only speak the S3 API.
+#   - rpcstream ingestion: eRPC -> Parquet objects in bucket "lakehouse"
+#               under raw/chain=bsc-mainnet/...
+#
+# Afterwards:
+#   - Filer file browser: http://localhost:8888 (no login; browse buckets)
+#   - Objects land in bucket "lakehouse" under raw/chain=bsc-mainnet/...
+#   - Checkpoint survives restarts in the rpcstream-data volume.
+#   - SeaweedFS data persists in the seaweed-data volume.
+#
+# Notes:
+#   - network_mode: host lets the rpcstream container reach eRPC
+#     (localhost:4000) and S3 (localhost:9000) exactly as on the host,
+#     same as the existing docker-compose.yml.
+#   - erpc has no container healthcheck (same as chainlake-infra's erpc
+#     docker setup); if rpcstream starts before erpc is warm it restarts once
+#     via restart: unless-stopped and resumes from the checkpoint file.
+#   - The S3 bucket is auto-created by rpcstream on first flush; no init
+#     container needed.
+#   - Code is baked into the image; after editing rpcstream/, re-run with
+#     --build. pipeline.yaml / erpc.yaml are mounted read-only so
+#     config edits do NOT need a rebuild, just a container restart.
+#   - SeaweedFS image: built from docker/seaweed/Dockerfile (official GitHub
+#     release binary on scratch). If the image already exists locally, plain
+#     `up` reuses it without downloading.
+
+services:
+  # Renders erpc.yaml upstreams from the public endpoint catalog at every
+  # start (https://evm-public-endpoints.erpc.cloud/). Falls back to the
+  # committed snapshot (docker/erpc/upstreams.fallback.yaml) if the catalog
+  # is unreachable, so a dead catalog can never CrashLoop the gateway.
+  # Overwrites the ./erpc.yaml bind mount in place; erpc below starts after.
+  erpc-init:
+    image: python:3.11-slim
+    container_name: rpcstream-erpc-init
+    restart: "no"
+    volumes:
+      - ./docker/erpc:/tpl:ro
+      - ./erpc.yaml:/erpc.yaml
+    command: >
+      python /tpl/render_upstreams.py --chains 1,56
+      --template /tpl/erpc.template.yaml
+      --fallback /tpl/upstreams.fallback.yaml
+      --out /erpc.yaml
+
+  erpc:
+    image: ghcr.io/erpc/erpc:latest
+    container_name: rpcstream-erpc
+    command: /erpc-server
+    restart: unless-stopped
+    depends_on:
+      erpc-init:
+        condition: service_completed_successfully
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./erpc.yaml:/erpc.yaml:ro
+    deploy:
+      resources:
+        reservations:
+          cpus: "0.2"
+          memory: 256M
+        limits:
+          cpus: "1"
+          memory: 1G
+
+  seaweed:
+    build:
+      context: ./docker/seaweed
+      args:
+        SEAWEED_VERSION: "4.56"
+    image: seaweedfs-local:latest
+    container_name: rpcstream-seaweed
+    command: server -dir=/data -master.port=9333 -volume.port=8080 -s3 -s3.port=8333 -s3.allowEmptyFolder=false -filer -ip=0.0.0.0
+    restart: unless-stopped
+    ports:
+      - "9000:8333"
+      - "8888:8888"
+    volumes:
+      - seaweed-data:/data
+    tmpfs:
+      - /tmp
+
+  rpcstream:
+    build: .
+    container_name: rpcstream-s3-sink
+    network_mode: host
+    depends_on:
+      erpc:
+        condition: service_started
+      seaweed:
+        condition: service_started
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      PIPELINE_CONFIG: /app/pipeline.yaml
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      # Fast remote eRPC over tailnet (clv001 has direct public-RPC access;
+      # local eRPC goes through the WG tunnel and is ~10x slower).
+      # Unset ERPC_BASE_URL to use the default below; set it empty to fall
+      # back to the compose-local erpc service (pipeline yaml base_url).
+      ERPC_BASE_URL: ${ERPC_BASE_URL-http://clv001:30041}
+    volumes:
+      - ./pipeline.yaml:/app/pipeline.yaml:ro
+      - rpcstream-data:/app/data
+    command: ["rpcstream", "--from", "chainhead"]
+
+volumes:
+  seaweed-data:
+  rpcstream-data:

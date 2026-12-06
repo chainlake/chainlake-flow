@@ -179,9 +179,40 @@ def build_erpc_endpoint(cfg) -> str:
     profile = get_chain_profile(cfg.chain.name, cfg.chain.network)
     chain_type = profile.chain_type
     chain_id = profile.chain_uid.split(":")[-1]
+    suffix = f"{cfg.erpc.project_id}/{chain_type}/{chain_id}"
 
-    return (
-        f"{cfg.erpc.base_url}/"
-        f"{cfg.erpc.project_id}/"
-        f"{chain_type}/{chain_id}"
-    )
+    # Explicit endpoint override (e.g. a remote eRPC over tailnet). Follows
+    # the same env-override convention as KAFKA_* / S3_* settings. The
+    # project path suffix is still appended, so set only scheme+host(+port).
+    override = os.getenv("ERPC_BASE_URL")
+    if override and override.strip():
+        return f"{override.strip().rstrip('/')}/{suffix}"
+
+    return f"{cfg.erpc.base_url}/{suffix}"
+
+
+def build_s3_config(cfg: PipelineConfig) -> dict:
+    """Resolve the object-storage sink config (env overrides like kafka)."""
+    s3 = cfg.s3
+
+    def env(name: str | None, default: str | None = None) -> str | None:
+        if not name:
+            return default
+        return os.getenv(name, default)
+
+    return {
+        "endpoint": os.getenv("S3_ENDPOINT", s3.endpoint),
+        "bucket": os.getenv("S3_BUCKET", s3.bucket),
+        "prefix": os.getenv("S3_PREFIX", s3.prefix),
+        "access_key": env(s3.access_key_env),
+        "secret_key": env(s3.secret_key_env),
+        "region": os.getenv("S3_REGION", s3.region),
+        "use_ssl": os.getenv("S3_USE_SSL", str(s3.use_ssl)).strip().lower()
+        in {"1", "true", "yes"},
+        "flush_max_blocks": int(os.getenv("S3_FLUSH_MAX_BLOCKS", s3.flush_max_blocks)),
+        "flush_interval_sec": float(
+            os.getenv("S3_FLUSH_INTERVAL_SEC", s3.flush_interval_sec)
+        ),
+        "flush_max_rows": int(os.getenv("S3_FLUSH_MAX_ROWS", s3.flush_max_rows)),
+        "checkpoint_path": os.getenv("S3_CHECKPOINT_PATH", s3.checkpoint_path),
+    }

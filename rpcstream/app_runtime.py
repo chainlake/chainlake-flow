@@ -133,10 +133,12 @@ def build_runtime_stack(
         runtime.pipeline.mode == "backfill"
         or pipeline_start_cursor == "checkpoint"
     )
-    eos_active = runtime.kafka.eos_enabled
+    sink_type = getattr(runtime, "sink_type", "kafka") or "kafka"
+    sink_writer = None
+    eos_active = sink_type == "kafka" and runtime.kafka.eos_enabled
     producer_config = dict(runtime.kafka.config)
     checkpoint_identity = build_checkpoint_identity(runtime)
-    if checkpoint_resume_enabled:
+    if checkpoint_resume_enabled and sink_type == "kafka":
         checkpoint_reader = KafkaCheckpointReader(
             topic=runtime.checkpoint.topic,
             producer_config=runtime.kafka.config,
@@ -168,6 +170,59 @@ def build_runtime_stack(
         # while scanning instead of materialising the whole state topic first.
         state_records = state_reader.load(resume_cursor)
     processors = adapter.build_processors(entities=internal_entities)
+    if sink_type == "parquet_s3":
+        from rpcstream.sinks.kafka.schema import DLQ_SCHEMA
+        from rpcstream.sinks.storage.parquet_writer import ParquetS3Sink
+        from rpcstream.state.file_checkpoint import (
+            FileCheckpointReader,
+            FileWatermarkStateReader,
+        )
+
+        if checkpoint_resume_enabled:
+            s3_mirror = (
+                runtime.s3.endpoint,
+                runtime.s3.bucket,
+                f"{runtime.s3.prefix}/_checkpoint/checkpoint.json",
+            )
+            checkpoint_reader = FileCheckpointReader(
+                path=runtime.s3.checkpoint_path,
+                identity=checkpoint_identity,
+                s3_mirror=s3_mirror,
+                logger=logger,
+            )
+            checkpoint_record = checkpoint_reader.load()
+            if checkpoint_record is not None:
+                resume_cursor = checkpoint_record.cursor
+            state_reader = FileWatermarkStateReader(
+                identity=checkpoint_identity,
+                logger=logger,
+            )
+        topic_to_entity = {v: k for k, v in runtime.topic_map.main.items()}
+        parquet_sink = ParquetS3Sink(
+            endpoint=runtime.s3.endpoint,
+            bucket=runtime.s3.bucket,
+            prefix=runtime.s3.prefix,
+            access_key=runtime.s3.access_key,
+            secret_key=runtime.s3.secret_key,
+            region=runtime.s3.region,
+            use_ssl=runtime.s3.use_ssl,
+            chain_slug=f"{runtime.chain.name}-{runtime.chain.network}",
+            entity_schemas=adapter.build_entity_schemas(),
+            topic_to_entity=topic_to_entity,
+            checkpoint_topic=runtime.checkpoint.topic,
+            state_topic=runtime.checkpoint.watermark_state_topic,
+            dlq_topic=runtime.topic_map.dlq,
+            dlq_schema=DLQ_SCHEMA,
+            id_calculator=adapter.build_event_id_calculator(),
+            time_calculator=adapter.build_event_time_calculator(),
+            flush_max_blocks=runtime.s3.flush_max_blocks,
+            flush_interval_sec=runtime.s3.flush_interval_sec,
+            flush_max_rows=runtime.s3.flush_max_rows,
+            checkpoint_path=runtime.s3.checkpoint_path,
+            logger=logger,
+        )
+        sink_writer = parquet_sink
+    # Kafka path (skipped when the parquet_s3 branch already built the sink).
     # Topics that should be written as raw JSON bytes (no Avro schema registry).
     # raw_envelope is the canonical-fetch output topic; checkpoint/watermark
     # topics are NOT included so they keep their Avro encoding.
@@ -178,29 +233,32 @@ def build_runtime_stack(
             if envelope_topic:
                 raw_json_topics.add(envelope_topic)
 
-    producer = Producer(producer_config)
-    kafka_writer = KafkaWriter(
-        producer=producer,
-        id_calculator=adapter.build_event_id_calculator(),
-        time_calculator=adapter.build_event_time_calculator(),
-        logger=logger,
-        config=runtime.kafka.streaming,
-        producer_config=producer_config,
-        topic_maps=runtime.topic_map,
-        protobuf_enabled=runtime.kafka.protobuf_enabled,
-        schema_registry_url=runtime.kafka.schema_registry_url,
-        schema_registry_type=schema_registry_type,
-        protobuf_topic_schemas=adapter.build_protobuf_topic_schemas(
+    kafka_writer = None
+    if sink_writer is None:
+        producer = Producer(producer_config)
+        kafka_writer = KafkaWriter(
+            producer=producer,
+            id_calculator=adapter.build_event_id_calculator(),
+            time_calculator=adapter.build_event_time_calculator(),
+            logger=logger,
+            config=runtime.kafka.streaming,
+            producer_config=producer_config,
             topic_maps=runtime.topic_map,
-            entities=runtime.entities,
-        ),
-        observability=observability,
-        eos_enabled=eos_active,
-        eos_init_timeout_sec=runtime.kafka.eos_init_timeout_sec,
-        raw_json_topics=frozenset(raw_json_topics),
-    )
+            protobuf_enabled=runtime.kafka.protobuf_enabled,
+            schema_registry_url=runtime.kafka.schema_registry_url,
+            schema_registry_type=schema_registry_type,
+            protobuf_topic_schemas=adapter.build_protobuf_topic_schemas(
+                topic_maps=runtime.topic_map,
+                entities=runtime.entities,
+            ),
+            observability=observability,
+            eos_enabled=eos_active,
+            eos_init_timeout_sec=runtime.kafka.eos_init_timeout_sec,
+            raw_json_topics=frozenset(raw_json_topics),
+        )
+        sink_writer = kafka_writer
     watermark_manager = WatermarkManager(
-        sink=kafka_writer,
+        sink=sink_writer,
         topic=runtime.checkpoint.topic,
         state_topic=runtime.checkpoint.watermark_state_topic,
         identity=checkpoint_identity,
@@ -222,7 +280,7 @@ def build_runtime_stack(
         processors=processors,
         decoder=adapter.build_decoder(client=client),
         enricher=adapter.build_enricher(),
-        sink=kafka_writer,
+        sink=sink_writer,
         topics=runtime.topic_map.main,
         dlq_topic=runtime.topic_map.dlq,
         chain=runtime.chain,

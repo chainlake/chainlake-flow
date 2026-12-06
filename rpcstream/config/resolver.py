@@ -5,6 +5,7 @@ from rpcstream.adapters import build_chain_adapter
 from rpcstream.config.builder import (
     build_erpc_endpoint,
     build_kafka_config,
+    build_s3_config,
     build_schema_registry_config,
     build_schema_registry_url,
     build_topic_maps,
@@ -26,6 +27,21 @@ class KafkaRuntime:
     eos_enabled: bool
     transactional_id: str | None
     eos_init_timeout_sec: float
+
+
+@dataclass
+class S3Runtime:
+    endpoint: str
+    bucket: str
+    prefix: str
+    access_key: str | None
+    secret_key: str | None
+    region: str
+    use_ssl: bool
+    flush_max_blocks: int
+    flush_interval_sec: float
+    flush_max_rows: int
+    checkpoint_path: str
 
 
 @dataclass
@@ -114,6 +130,8 @@ class RuntimeConfig:
     entities: list[str]
     internal_entities: list[str]
     observability: ObservabilityRuntime
+    sink_type: str = "kafka"
+    s3: S3Runtime | None = None
 
 
 def resolve(cfg, adapter=None) -> RuntimeConfig:
@@ -209,6 +227,11 @@ def resolve(cfg, adapter=None) -> RuntimeConfig:
     
     entities = cfg.entities
     internal_entities = adapter.resolve_internal_entities(cfg.entities)
+
+    sink_type = str(getattr(cfg, "sink", "kafka") or "kafka").strip().lower()
+    s3 = None
+    if sink_type == "parquet_s3":
+        s3 = S3Runtime(**build_s3_config(cfg))
     
     observability = ObservabilityRuntime(
         config=cfg.observability.model_copy(deep=True),
@@ -227,6 +250,8 @@ def resolve(cfg, adapter=None) -> RuntimeConfig:
         entities=entities,
         internal_entities=internal_entities,
         observability=observability,
+        sink_type=sink_type,
+        s3=s3,
     )
 
 

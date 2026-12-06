@@ -84,6 +84,32 @@ class KafkaEos(BaseModel):
     transaction_timeout_ms: int = 60000
 
 
+class S3Config(BaseModel):
+    """Object-storage sink (MinIO / S3-compatible) for the parquet writer.
+
+    Credentials follow the repo convention: the config names the *env vars*,
+    the values come from the environment (never commit secrets).
+    """
+
+    endpoint: str = "http://localhost:9000"
+    bucket: str = "lakehouse"
+    prefix: str = "raw"
+    access_key_env: str = "S3_ACCESS_KEY"
+    secret_key_env: str = "S3_SECRET_KEY"
+    region: str = "us-east-1"
+    use_ssl: bool = False
+    # Flush policy. The engine can only advance the watermark past data that
+    # has been PUT to S3, and it waits at most
+    # ``engine.sink_failure_timeout_sec`` for each delivery future -- so keep
+    # ``flush_interval_sec`` comfortably BELOW that timeout, otherwise every
+    # cursor times out and is marked failed.
+    flush_max_blocks: int = 600
+    flush_interval_sec: float = 120.0
+    flush_max_rows: int = 500_000
+    # Local JSON checkpoint file (mount a volume on this path in docker/k8s).
+    checkpoint_path: str = "./data/checkpoint.json"
+
+
 class KafkaConfig(BaseModel):
     connection: KafkaConnection
     common: KafkaCommon
@@ -357,10 +383,22 @@ class PipelineConfig(BaseModel):
     engine: EngineConfig = Field(default_factory=EngineConfig)
     checkpoint: CheckpointConfig = Field(default_factory=CheckpointConfig)
     kafka: KafkaConfig
+    # Sink selector: "kafka" (default, unchanged behaviour) or "parquet_s3"
+    # (write Parquet objects to MinIO/S3, resume from a local JSON file).
+    sink: str = "kafka"
+    s3: S3Config = Field(default_factory=S3Config)
     observability: ObservabilityConfig = Field(
         default_factory=ObservabilityConfig,
         alias="telemetry",
     )
+
+    @model_validator(mode="after")
+    def validate_sink(self):
+        sink = str(self.sink or "kafka").strip().lower()
+        if sink not in {"kafka", "parquet_s3"}:
+            raise ValueError("sink must be 'kafka' or 'parquet_s3'")
+        self.sink = sink
+        return self
 
 
 def _parse_cursor_value(value, field_name: str) -> int:
