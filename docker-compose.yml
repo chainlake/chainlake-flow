@@ -1,6 +1,10 @@
 # Unified rpcstream compose: one file for all sinks (kafka | parquet_s3 | databricks).
 # The sink is just config: pipeline.yaml `sink:` + SINK_TYPE env override below.
 #
+# Usage:
+#   docker compose up -d                      # erpc + rpcstream (default; no local S3)
+#   docker compose --profile s3 up -d        # + SeaweedFS S3 on :9000, filer UI on :8888
+#
 # Examples (from the repo root):
 #   # Kafka (default): needs reachable Kafka + optional ./.env / certs mounts
 #   #   (see notes); erpc/seaweed below are only used by non-kafka sinks.
@@ -8,7 +12,7 @@
 #
 #   # Local S3 (SeaweedFS, no Kafka):
 #   S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin \
-#     docker compose up -d --build
+#     docker compose --profile s3 up -d --build
 #
 #   # Databricks Volumes (no Kafka, no local S3):
 #   SINK_TYPE=databricks DATABRICKS_HOST=https://<ws>.cloud.databricks.com \
@@ -44,6 +48,9 @@
 #     (see pipeline.yaml `databricks:` section; needs DATABRICKS_* env).
 #
 # Notes:
+#   - SINK_TYPE selects the sink (kafka | parquet_s3 | databricks); only the
+#     matching backend needs to run. SeaweedFS is behind the `s3` profile so
+#     `up` alone never starts it; use `--profile s3` for parquet_s3 mode.
 #   - network_mode: host lets the rpcstream container reach eRPC
 #     (localhost:4000), S3 (localhost:9000) and Kafka hosts exactly as on
 #     the host.
@@ -105,6 +112,7 @@ services:
           memory: 1G
 
   seaweed:
+    profiles: ["s3"]
     build:
       context: ./docker/seaweed
       args:
@@ -130,6 +138,7 @@ services:
         condition: service_started
       seaweed:
         condition: service_started
+        required: false
     restart: unless-stopped
     working_dir: /app
     environment:
