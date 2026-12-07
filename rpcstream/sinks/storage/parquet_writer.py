@@ -224,6 +224,7 @@ class ParquetS3Sink:
         self.flush_max_rows = max(int(flush_max_rows), 1)
         self.checkpoint_path = checkpoint_path
         self.logger = logger
+        self.kuma_push_url = os.getenv("KUMA_PUSH_URL", "").strip() or None
 
         self._arrow_schemas = {
             entity: arrow_schema_for_entity(pa, schema)
@@ -455,6 +456,32 @@ class ParquetS3Sink:
                 rows=total_rows,
                 keys=[k for k, _ in files],
             )
+        # fire-and-forget push to Kuma (if configured); never block ingestion
+        if self.kuma_push_url:
+            try:
+                # derive block range for the message
+                firsts = [f for _, _, f, _ in batches if f is not None]
+                lasts = [l for _, _, _, l in batches if l is not None]
+                msg = f"blocks {min(firsts)}-{max(lasts)}" if firsts and lasts else f"{len(files)} files {total_rows} rows"
+                # ping = time since last flush (useful for Kuma's latency chart)
+                ping = int((time.time() - getattr(self, "_last_flush_ts", time.time())) * 1000)
+                self._last_flush_ts = time.time()
+                # build URL with msg/ping, fire in background thread
+                sep = "&" if "?" in self.kuma_push_url else "?"
+                url = f"{self.kuma_push_url}{sep}status=up&msg={msg}&ping={ping}"
+
+                def _push():
+                    try:
+                        import urllib.request
+
+                        with urllib.request.urlopen(url, timeout=5) as _:
+                            pass
+                    except Exception:
+                        pass
+
+                asyncio.create_task(asyncio.to_thread(_push))
+            except Exception:
+                pass
         return {"files": [k for k, _ in files], "rows": total_rows}
 
     def _build_table(self, entity: str, rows: list[dict[str, Any]]):

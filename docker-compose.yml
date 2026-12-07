@@ -167,6 +167,10 @@ services:
       # back to the compose-local erpc service (pipeline yaml base_url).
       ERPC_BASE_URL: ${ERPC_BASE_URL-http://clv001:30041}
       HEALTH_PORT: ${HEALTH_PORT:-8080}
+      # Push monitor for Kuma: set to the Push URL from Kuma UI
+      # (Monitor Type: Push -> Copy Push URL). When set, every successful
+      # flush does a fire-and-forget GET to this URL with block range in msg.
+      KUMA_PUSH_URL: ${KUMA_PUSH_URL:-}
     volumes:
       - ./pipeline.yaml:/app/pipeline.yaml:ro
       - rpcstream-data:/app/data
