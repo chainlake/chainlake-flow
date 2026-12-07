@@ -130,6 +130,10 @@ services:
       - /tmp
 
   rpcstream:
+    # Image pinned for CI-built pulls; `build:` kept so local dev still
+    # works with `docker compose up --build`. On the VPS:
+    #   RPCSTREAM_IMAGE=<acr>/chainlake/chainlake-rpcstream:latest docker compose pull rpcstream
+    image: ${RPCSTREAM_IMAGE:-chainlake-flow-rpcstream:latest}
     build: .
     container_name: rpcstream
     network_mode: host

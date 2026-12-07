@@ -1,0 +1,72 @@
+name: Build and Push
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+# Only one build runs at a time. A new push cancels the in-progress run
+# so we never have two CI jobs racing on the same tags.
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Alibaba Cloud ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ vars.ACR_REGISTRY }}/chainlake/chainlake-rpcstream
+          tags: |
+            type=sha,prefix=,format=short
+            type=raw,value=latest
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Publish pull instructions
+        run: |
+          {
+            echo "### Pushed images"
+            echo ""
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}" | tr ' ' '\n'
+            echo '```'
+            echo ""
+            echo "On the VPS (one-time login, then pull on each release):"
+            echo ""
+            echo '```bash'
+            echo "docker login ${{ vars.ACR_REGISTRY }}"
+            echo "RPCSTREAM_IMAGE=${{ vars.ACR_REGISTRY }}/chainlake/chainlake-rpcstream:latest \\"
+            echo "  docker compose pull rpcstream && docker compose up -d rpcstream"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

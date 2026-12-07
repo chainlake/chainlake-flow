@@ -53,6 +53,24 @@ catalog (https://evm-public-endpoints.erpc.cloud/), with a committed
 snapshot fallback (`docker/erpc/upstreams.fallback.yaml`), so a dead catalog
 can never break gateway startup. See `erpc.yaml` / `docker/erpc/`.
 
+## CI images (push to main -> pull on VPS)
+
+Pushing to `main` triggers GitHub Actions: it builds the rpcstream image and
+pushes `:<sha>` plus `:latest` to Alibaba Cloud ACR (`.github/workflows/`).
+Local `docker compose up --build` is only needed for dev validation.
+
+On a VPS (e.g. clv001), run prebuilt images instead of building:
+
+```bash
+docker login <acr-registry>   # one time; see repo Settings -> Secrets for creds
+RPCSTREAM_IMAGE=<acr-registry>/chainlake/chainlake-rpcstream:latest \
+  docker compose pull rpcstream && docker compose up -d
+```
+
+`RPCSTREAM_IMAGE` overrides the default local image name; without it,
+compose builds/uses the local image as before. The exact pull command for
+each release is also printed in the Actions run summary.
+
 ## Install
 
 From the repository root:
