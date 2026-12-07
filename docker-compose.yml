@@ -219,6 +219,7 @@ services:
       ERPC_BASE_URL: ${ERPC_BASE_URL-http://clv001:30041}
       S3_CHECKPOINT_PATH: /app/data/checkpoint-backfill.json
       DATABRICKS_CHECKPOINT_PATH: /app/data/checkpoint-backfill.json
+      HEALTH_PORT: 0
     volumes:
       - ./pipeline.yaml:/app/pipeline.yaml:ro
       - rpcstream-data:/app/data
