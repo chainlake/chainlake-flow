@@ -110,6 +110,34 @@ class S3Config(BaseModel):
     checkpoint_path: str = "./data/checkpoint.json"
 
 
+class DatabricksConfig(BaseModel):
+    """Databricks Unity Catalog Volumes sink for the parquet writer.
+
+    Writes Parquet objects with the Files API to
+    ``/Volumes/<catalog>/<schema>/<volume>/``. Create the volume once:
+    ``CREATE VOLUME <catalog>.<schema>.<volume>;``
+    Credentials follow the repo convention: the config names the *env vars*,
+    the values come from the environment (never commit secrets).
+    """
+
+    host: str = ""
+    host_env: str = "DATABRICKS_HOST"
+    token_env: str = "DATABRICKS_TOKEN"
+    catalog: str = "raw"
+    schema_: str = Field(default="ethereum", alias="schema")
+    volume: str = "landing"
+    prefix: str = "raw"
+    # Uploads cross the internet (not LAN), so default to fewer, larger
+    # files than the S3 sink: flush every ~10 min or ~200 blocks.
+    flush_max_blocks: int = 200
+    flush_interval_sec: float = 600.0
+    flush_max_rows: int = 500_000
+    # Local JSON checkpoint file (mount a volume on this path in docker/k8s).
+    checkpoint_path: str = "./data/checkpoint.json"
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class KafkaConfig(BaseModel):
     connection: KafkaConnection
     common: KafkaCommon
@@ -383,10 +411,12 @@ class PipelineConfig(BaseModel):
     engine: EngineConfig = Field(default_factory=EngineConfig)
     checkpoint: CheckpointConfig = Field(default_factory=CheckpointConfig)
     kafka: KafkaConfig
-    # Sink selector: "kafka" (default, unchanged behaviour) or "parquet_s3"
-    # (write Parquet objects to MinIO/S3, resume from a local JSON file).
+    # Sink selector: "kafka" (default, unchanged behaviour), "parquet_s3"
+    # (write Parquet objects to MinIO/S3, resume from a local JSON file),
+    # or "databricks" (write Parquet objects to a UC Volume via Files API).
     sink: str = "kafka"
     s3: S3Config = Field(default_factory=S3Config)
+    databricks: DatabricksConfig = Field(default_factory=DatabricksConfig)
     observability: ObservabilityConfig = Field(
         default_factory=ObservabilityConfig,
         alias="telemetry",
@@ -395,8 +425,8 @@ class PipelineConfig(BaseModel):
     @model_validator(mode="after")
     def validate_sink(self):
         sink = str(self.sink or "kafka").strip().lower()
-        if sink not in {"kafka", "parquet_s3"}:
-            raise ValueError("sink must be 'kafka' or 'parquet_s3'")
+        if sink not in {"kafka", "parquet_s3", "databricks"}:
+            raise ValueError("sink must be 'kafka', 'parquet_s3' or 'databricks'")
         self.sink = sink
         return self
 

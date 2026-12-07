@@ -222,7 +222,62 @@ def build_runtime_stack(
             logger=logger,
         )
         sink_writer = parquet_sink
-    # Kafka path (skipped when the parquet_s3 branch already built the sink).
+    elif sink_type == "databricks":
+        from rpcstream.sinks.kafka.schema import DLQ_SCHEMA
+        from rpcstream.sinks.storage.databricks_writer import (
+            DatabricksVolumeSink,
+        )
+        from rpcstream.state.file_checkpoint import (
+            FileCheckpointReader,
+            FileWatermarkStateReader,
+        )
+
+        db = runtime.databricks
+        if checkpoint_resume_enabled:
+            checkpoint_reader = FileCheckpointReader(
+                path=db.checkpoint_path,
+                identity=checkpoint_identity,
+                s3_mirror=None,
+                logger=logger,
+            )
+            checkpoint_record = checkpoint_reader.load()
+            if checkpoint_record is not None:
+                resume_cursor = checkpoint_record.cursor
+            state_reader = FileWatermarkStateReader(
+                identity=checkpoint_identity,
+                logger=logger,
+            )
+        if not db.host or not db.token:
+            raise RuntimeError(
+                "databricks sink needs DATABRICKS_HOST and DATABRICKS_TOKEN "
+                "in the environment."
+            )
+        topic_to_entity = {v: k for k, v in runtime.topic_map.main.items()}
+        databricks_sink = DatabricksVolumeSink(
+            host=db.host,
+            token=db.token,
+            catalog=db.catalog,
+            schema=db.schema,
+            volume=db.volume,
+            prefix=db.prefix,
+            timeout_sec=600.0,
+            chain_slug=f"{runtime.chain.name}-{runtime.chain.network}",
+            entity_schemas=adapter.build_entity_schemas(),
+            topic_to_entity=topic_to_entity,
+            checkpoint_topic=runtime.checkpoint.topic,
+            state_topic=runtime.checkpoint.watermark_state_topic,
+            dlq_topic=runtime.topic_map.dlq,
+            dlq_schema=DLQ_SCHEMA,
+            id_calculator=adapter.build_event_id_calculator(),
+            time_calculator=adapter.build_event_time_calculator(),
+            flush_max_blocks=db.flush_max_blocks,
+            flush_interval_sec=db.flush_interval_sec,
+            flush_max_rows=db.flush_max_rows,
+            checkpoint_path=db.checkpoint_path,
+            logger=logger,
+        )
+        sink_writer = databricks_sink
+    # Kafka path (skipped when another sink branch already built the sink).
     # Topics that should be written as raw JSON bytes (no Avro schema registry).
     # raw_envelope is the canonical-fetch output topic; checkpoint/watermark
     # topics are NOT included so they keep their Avro encoding.

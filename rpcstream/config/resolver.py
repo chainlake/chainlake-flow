@@ -3,6 +3,7 @@ from typing import Dict, Any
 
 from rpcstream.adapters import build_chain_adapter
 from rpcstream.config.builder import (
+    build_databricks_config,
     build_erpc_endpoint,
     build_kafka_config,
     build_s3_config,
@@ -38,6 +39,20 @@ class S3Runtime:
     secret_key: str | None
     region: str
     use_ssl: bool
+    flush_max_blocks: int
+    flush_interval_sec: float
+    flush_max_rows: int
+    checkpoint_path: str
+
+
+@dataclass
+class DatabricksRuntime:
+    host: str
+    token: str | None
+    catalog: str
+    schema: str
+    volume: str
+    prefix: str
     flush_max_blocks: int
     flush_interval_sec: float
     flush_max_rows: int
@@ -132,6 +147,7 @@ class RuntimeConfig:
     observability: ObservabilityRuntime
     sink_type: str = "kafka"
     s3: S3Runtime | None = None
+    databricks: DatabricksRuntime | None = None
 
 
 def resolve(cfg, adapter=None) -> RuntimeConfig:
@@ -232,6 +248,9 @@ def resolve(cfg, adapter=None) -> RuntimeConfig:
     s3 = None
     if sink_type == "parquet_s3":
         s3 = S3Runtime(**build_s3_config(cfg))
+    databricks = None
+    if sink_type == "databricks":
+        databricks = DatabricksRuntime(**build_databricks_config(cfg))
     
     observability = ObservabilityRuntime(
         config=cfg.observability.model_copy(deep=True),
@@ -252,6 +271,7 @@ def resolve(cfg, adapter=None) -> RuntimeConfig:
         observability=observability,
         sink_type=sink_type,
         s3=s3,
+        databricks=databricks,
     )
 
 

@@ -101,6 +101,27 @@ s3:
   # Local JSON checkpoint (docker volume); mirrored to S3 _checkpoint/ prefix.
   checkpoint_path: /app/data/checkpoint.json
 
+# Databricks Unity Catalog Volumes sink. Writes Parquet objects with the
+# Files API to /Volumes/<catalog>/<schema>/<volume>/. Create the volume once:
+#   CREATE VOLUME raw.ethereum.landing;
+# Secrets come from DATABRICKS_HOST / DATABRICKS_TOKEN env vars (User
+# Settings -> Developer -> Access tokens); values here are non-secret.
+# Uploads cross the internet, so defaults favor fewer, larger files than s3.
+databricks:
+  host: ""
+  host_env: DATABRICKS_HOST
+  token_env: DATABRICKS_TOKEN
+  catalog: raw
+  schema: ethereum
+  volume: landing
+  prefix: raw
+  flush_max_blocks: 200
+  flush_interval_sec: 600
+  flush_max_rows: 500_000
+  # Local JSON checkpoint (docker volume). Resume is driven by this file;
+  # the checkpoint JSON is also mirrored into the volume _checkpoint/ dir.
+  checkpoint_path: /app/data/checkpoint.json
+
 kafka:
   # ── Connection examples ─────────────────────────────────────────────────────
   #

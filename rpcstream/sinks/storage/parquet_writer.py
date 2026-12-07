@@ -171,6 +171,8 @@ def _event_date_of(row: dict[str, Any]) -> str:
 
 
 class ParquetS3Sink:
+    _sink_name = "parquet_s3"
+
     def __init__(
         self,
         *,
@@ -240,27 +242,10 @@ class ParquetS3Sink:
     # -- lifecycle ------------------------------------------------------
     async def start(self):
         try:
-            import s3fs
-        except ImportError as exc:
-            raise RuntimeError(
-                "parquet_s3 sink needs 's3fs'. Install with: pip install s3fs"
-            ) from exc
-        kwargs: dict[str, Any] = {
-            "client_kwargs": {"endpoint_url": self.endpoint},
-            "use_ssl": self.use_ssl,
-        }
-        if self.access_key:
-            kwargs["key"] = self.access_key
-        if self.secret_key:
-            kwargs["secret"] = self.secret_key
-        if self.path_style:
-            kwargs["config_kwargs"] = {"s3": {"addressing_style": "path"}}
-        self._fs = s3fs.S3FileSystem(**kwargs)
-        try:
-            await asyncio.to_thread(self._ensure_bucket)
+            await asyncio.to_thread(self._connect)
         except Exception as exc:
             raise RuntimeError(
-                f"parquet_s3 sink cannot reach S3 at {self.endpoint} "
+                f"{self._sink_name} sink cannot reach {self.endpoint} "
                 f"(bucket {self.bucket}): {exc}"
             ) from exc
         self._running = True
@@ -274,7 +259,7 @@ class ParquetS3Sink:
             )
         if self.logger:
             self.logger.info(
-                "parquet_s3.started",
+                f"{self._sink_name}.started",
                 endpoint=self.endpoint,
                 bucket=self.bucket,
                 prefix=self.prefix,
@@ -313,6 +298,27 @@ class ParquetS3Sink:
                             )
         except asyncio.CancelledError:
             pass
+
+    def _connect(self):
+        """Open the transport and verify the destination. Runs in a thread."""
+        try:
+            import s3fs
+        except ImportError as exc:
+            raise RuntimeError(
+                "parquet_s3 sink needs 's3fs'. Install with: pip install s3fs"
+            ) from exc
+        kwargs: dict[str, Any] = {
+            "client_kwargs": {"endpoint_url": self.endpoint},
+            "use_ssl": self.use_ssl,
+        }
+        if self.access_key:
+            kwargs["key"] = self.access_key
+        if self.secret_key:
+            kwargs["secret"] = self.secret_key
+        if self.path_style:
+            kwargs["config_kwargs"] = {"s3": {"addressing_style": "path"}}
+        self._fs = s3fs.S3FileSystem(**kwargs)
+        self._ensure_bucket()
 
     def _ensure_bucket(self):
         assert self._fs is not None
@@ -451,69 +457,81 @@ class ParquetS3Sink:
             )
         return {"files": [k for k, _ in files], "rows": total_rows}
 
-    def _write_batches_sync(self, batches) -> list[tuple[str, int]]:
+    def _build_table(self, entity: str, rows: list[dict[str, Any]]):
+        """Build a pyarrow Table for one entity buffer (transport-agnostic)."""
+        schema = self._arrow_schemas.get(entity)
+        try:
+            if schema is not None:
+                return self._pa.Table.from_pylist(rows, schema=schema)
+            # No declared EntitySchema (e.g. internal-only entities like
+            # `receipt` whose rows are raw RPC dicts with mixed types).
+            # Store one JSON string per row -- never fails, bronze parses.
+            import json as _json
+
+            if not getattr(self, "_json_fallback_warned", set()):
+                self._json_fallback_warned = set()
+            if entity not in self._json_fallback_warned:
+                self._json_fallback_warned.add(entity)
+                if self.logger:
+                    self.logger.warn(
+                        "parquet_s3.json_fallback",
+                        entity=entity,
+                        reason="no declared EntitySchema; storing rows as JSON strings",
+                    )
+            flat = [
+                {
+                    "cursor": _cursor_of(entity, r),
+                    "payload": _json.dumps(r, default=str),
+                }
+                for r in rows
+            ]
+            return self._pa.Table.from_pylist(
+                flat,
+                schema=self._pa.schema(
+                    [
+                        self._pa.field("cursor", self._pa.int64()),
+                        self._pa.field("payload", self._pa.string()),
+                    ]
+                ),
+            )
+        except Exception as exc:
+            sample = {}
+            if rows and isinstance(rows[0], dict):
+                sample = {
+                    k: type(v).__name__ for k, v in list(rows[0].items())[:40]
+                }
+            raise TypeError(
+                f"parquet table build failed for entity={entity} "
+                f"rows={len(rows)} sample_types={sample}: {exc}"
+            ) from exc
+
+    def _object_key(
+        self, entity: str, rows: list[dict[str, Any]], first: int | None, last: int | None
+    ) -> str:
+        date = _event_date_of(rows[0]) if rows else "unknown"
+        self._flush_seq += 1
+        if first is not None and last is not None:
+            stem = f"part-{first:010d}-{last:010d}"
+        else:
+            stem = f"part-seq-{self._flush_seq:06d}"
+        return (
+            f"{self.prefix}/chain={self.chain_slug}/entity={entity}/"
+            f"event_date={date}/{stem}.parquet"
+        )
+
+    def _put_object(self, key: str, table) -> None:
+        """Serialize one table and store it. Transport goes via _put_bytes."""
         _, pq = _require_pyarrow()
-        assert self._fs is not None
+        buf = self._pa.BufferOutputStream()
+        pq.write_table(table, buf, compression="snappy")
+        self._put_bytes(key, buf.getvalue().to_pybytes())
+
+    def _write_batches_sync(self, batches) -> list[tuple[str, int]]:
         written = []
         for entity, rows, first, last in batches:
-            schema = self._arrow_schemas.get(entity)
-            try:
-                if schema is not None:
-                    table = self._pa.Table.from_pylist(rows, schema=schema)
-                else:
-                    # No declared EntitySchema (e.g. internal-only entities like
-                    # `receipt` whose rows are raw RPC dicts with mixed types).
-                    # Store one JSON string per row -- never fails, bronze parses.
-                    import json as _json
-
-                    if not getattr(self, "_json_fallback_warned", set()):
-                        self._json_fallback_warned = set()
-                    if entity not in self._json_fallback_warned:
-                        self._json_fallback_warned.add(entity)
-                        if self.logger:
-                            self.logger.warn(
-                                "parquet_s3.json_fallback",
-                                entity=entity,
-                                reason="no declared EntitySchema; storing rows as JSON strings",
-                            )
-                    flat = [
-                        {
-                            "cursor": _cursor_of(entity, r),
-                            "payload": _json.dumps(r, default=str),
-                        }
-                        for r in rows
-                    ]
-                    table = self._pa.Table.from_pylist(
-                        flat,
-                        schema=self._pa.schema(
-                            [
-                                self._pa.field("cursor", self._pa.int64()),
-                                self._pa.field("payload", self._pa.string()),
-                            ]
-                        ),
-                    )
-            except Exception as exc:
-                sample = {}
-                if rows and isinstance(rows[0], dict):
-                    sample = {
-                        k: type(v).__name__ for k, v in list(rows[0].items())[:40]
-                    }
-                raise TypeError(
-                    f"parquet table build failed for entity={entity} "
-                    f"rows={len(rows)} sample_types={sample}: {exc}"
-                ) from exc
-            date = _event_date_of(rows[0]) if rows else "unknown"
-            self._flush_seq += 1
-            if first is not None and last is not None:
-                stem = f"part-{first:010d}-{last:010d}"
-            else:
-                stem = f"part-seq-{self._flush_seq:06d}"
-            key = (
-                f"{self.prefix}/chain={self.chain_slug}/entity={entity}/"
-                f"event_date={date}/{stem}.parquet"
-            )
-            with self._fs.open(f"s3://{self.bucket}/{key}", "wb") as handle:
-                pq.write_table(table, handle, compression="snappy")
+            table = self._build_table(entity, rows)
+            key = self._object_key(entity, rows, first, last)
+            self._put_object(key, table)
             written.append((key, len(rows)))
         return written
 
@@ -559,11 +577,15 @@ class ParquetS3Sink:
             except OSError:
                 pass
 
-    def _write_checkpoint_mirror_sync(self, payload: dict[str, Any]):
+    def _put_bytes(self, key: str, data: bytes) -> None:
+        """Store raw bytes at key. Transport-specific; runs in a thread."""
         assert self._fs is not None
-        key = f"s3://{self.bucket}/{self.prefix}/_checkpoint/checkpoint.json"
-        with self._fs.open(key, "wb") as handle:
-            handle.write(json.dumps(payload).encode("utf-8"))
+        with self._fs.open(f"s3://{self.bucket}/{key}", "wb") as handle:
+            handle.write(data)
+
+    def _write_checkpoint_mirror_sync(self, payload: dict[str, Any]):
+        key = f"{self.prefix}/_checkpoint/checkpoint.json"
+        self._put_bytes(key, json.dumps(payload).encode("utf-8"))
 
     # -- futures ------------------------------------------------------------
     def _resolved_future(self, result):

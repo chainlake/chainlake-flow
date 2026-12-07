@@ -348,26 +348,31 @@ async def run_pipeline(*, config_path: str | None = None, config=None):
                 checkpoint_reader = None
                 state_reader = None
 
-        if checkpoint_resume_enabled and sink_type == "parquet_s3":
+        if checkpoint_resume_enabled and sink_type in ("parquet_s3", "databricks"):
             from rpcstream.state.file_checkpoint import (
                 FileCheckpointReader,
                 FileWatermarkStateReader,
             )
 
-            s3_mirror = (
-                runtime.s3.endpoint,
-                runtime.s3.bucket,
-                f"{runtime.s3.prefix}/_checkpoint/checkpoint.json",
-            )
+            if sink_type == "parquet_s3":
+                s3_mirror = (
+                    runtime.s3.endpoint,
+                    runtime.s3.bucket,
+                    f"{runtime.s3.prefix}/_checkpoint/checkpoint.json",
+                )
+                checkpoint_path = runtime.s3.checkpoint_path
+            else:
+                s3_mirror = None
+                checkpoint_path = runtime.databricks.checkpoint_path
             checkpoint_reader = FileCheckpointReader(
-                path=runtime.s3.checkpoint_path,
+                path=checkpoint_path,
                 identity=checkpoint_identity,
                 s3_mirror=s3_mirror,
                 logger=logger,
             )
             logger.info(
                 "checkpoint.load_started",
-                path=runtime.s3.checkpoint_path,
+                path=checkpoint_path,
                 key=checkpoint_reader.identity.key,
             )
             checkpoint_record = await asyncio.to_thread(checkpoint_reader.load)
@@ -390,7 +395,7 @@ async def run_pipeline(*, config_path: str | None = None, config=None):
                 
         
         # -------------------------
-        # SINK (kafka | parquet_s3)
+        # SINK (kafka | parquet_s3 | databricks)
         # -------------------------
         if sink_type == "parquet_s3":
             from rpcstream.sinks.kafka.schema import DLQ_SCHEMA
@@ -423,6 +428,46 @@ async def run_pipeline(*, config_path: str | None = None, config=None):
             # NOTE: the engine calls sink.start() itself (IngestionEngine.start),
             # which also launches the background flush loop. Do not start twice.
             sink_writer = parquet_sink
+            eos_active = False
+        elif sink_type == "databricks":
+            from rpcstream.sinks.kafka.schema import DLQ_SCHEMA
+            from rpcstream.sinks.storage.databricks_writer import (
+                DatabricksVolumeSink,
+            )
+
+            db = runtime.databricks
+            if not db.host or not db.token:
+                raise RuntimeError(
+                    "databricks sink needs DATABRICKS_HOST and DATABRICKS_TOKEN "
+                    "in the environment (User Settings -> Developer -> "
+                    "Access tokens). Nothing is committed to git."
+                )
+            topic_to_entity = {v: k for k, v in topic_maps.main.items()}
+            databricks_sink = DatabricksVolumeSink(
+                host=db.host,
+                token=db.token,
+                catalog=db.catalog,
+                schema=db.schema,
+                volume=db.volume,
+                prefix=db.prefix,
+                timeout_sec=600.0,
+                chain_slug=f"{runtime.chain.name}-{runtime.chain.network}",
+                entity_schemas=adapter.build_entity_schemas(),
+                topic_to_entity=topic_to_entity,
+                checkpoint_topic=runtime.checkpoint.topic,
+                state_topic=runtime.checkpoint.watermark_state_topic,
+                dlq_topic=topic_maps.dlq,
+                dlq_schema=DLQ_SCHEMA,
+                id_calculator=adapter.build_event_id_calculator(),
+                time_calculator=adapter.build_event_time_calculator(),
+                flush_max_blocks=db.flush_max_blocks,
+                flush_interval_sec=db.flush_interval_sec,
+                flush_max_rows=db.flush_max_rows,
+                checkpoint_path=db.checkpoint_path,
+                logger=logger,
+            )
+            # Same note as above: the engine starts the sink itself.
+            sink_writer = databricks_sink
             eos_active = False
         else:
             producer = Producer(runtime.kafka.config)

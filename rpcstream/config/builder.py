@@ -216,3 +216,45 @@ def build_s3_config(cfg: PipelineConfig) -> dict:
         "flush_max_rows": int(os.getenv("S3_FLUSH_MAX_ROWS", s3.flush_max_rows)),
         "checkpoint_path": os.getenv("S3_CHECKPOINT_PATH", s3.checkpoint_path),
     }
+
+
+def build_databricks_config(cfg: PipelineConfig) -> dict:
+    """Resolve the Databricks Volumes sink config.
+
+    Host/token come from the standard Databricks SDK env vars
+    (DATABRICKS_HOST / DATABRICKS_TOKEN) unless the config names
+    different ones; never commit secrets.
+    """
+    db = cfg.databricks
+
+    def env(name: str | None, default: str | None = None) -> str | None:
+        if not name:
+            return default
+        value = os.getenv(name, default)
+        return value.strip() if isinstance(value, str) else value
+
+    host = env(db.host_env, db.host) or ""
+    host = host.strip()
+    if host and "://" not in host:
+        # dbt profiles store bare hosts (dbc-....cloud.databricks.com).
+        host = "https://" + host
+    return {
+        "host": host.rstrip("/"),
+        "token": env(db.token_env),
+        "catalog": os.getenv("DATABRICKS_CATALOG", db.catalog),
+        "schema": os.getenv("DATABRICKS_SCHEMA", db.schema_),
+        "volume": os.getenv("DATABRICKS_VOLUME", db.volume),
+        "prefix": os.getenv("DATABRICKS_PREFIX", db.prefix),
+        "flush_max_blocks": int(
+            os.getenv("DATABRICKS_FLUSH_MAX_BLOCKS", db.flush_max_blocks)
+        ),
+        "flush_interval_sec": float(
+            os.getenv("DATABRICKS_FLUSH_INTERVAL_SEC", db.flush_interval_sec)
+        ),
+        "flush_max_rows": int(
+            os.getenv("DATABRICKS_FLUSH_MAX_ROWS", db.flush_max_rows)
+        ),
+        "checkpoint_path": os.getenv(
+            "DATABRICKS_CHECKPOINT_PATH", db.checkpoint_path
+        ),
+    }
