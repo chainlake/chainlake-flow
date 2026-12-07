@@ -6,6 +6,9 @@ It supports:
 - realtime streaming from chainhead or from saved progress
 - bounded historical backfill
 - Kafka delivery with optional EOS
+- **direct lakehouse delivery without Kafka**: Parquet files to S3-compatible
+  storage (`parquet_s3`) or straight into a Databricks Unity Catalog volume
+  (`databricks`)
 - DLQ retry and replay
 - EVM entity parsing and enrichment
 
@@ -17,12 +20,38 @@ It uses an append-only, versioned data model with block_number + block_hash to r
 
 Current implementation is centered on:
 
-- EVM chains
-- Kafka as the sink
-- Avro by default, with optional protobuf via Schema Registry
-- `commit_watermark` and `cursor_state` based recovery
+- EVM chains (BSC and Ethereum verified end to end)
+- three sinks selected by `pipeline.yaml` → `sink`, overridable with `SINK_TYPE` env:
+  - `kafka` — Avro by default, with optional protobuf via Schema Registry
+  - `parquet_s3` — Parquet objects on MinIO / SeaweedFS / any S3 API store
+  - `databricks` — Parquet objects straight into a Unity Catalog volume via the Files API
+- `commit_watermark` and `cursor_state` based recovery (Kafka topics for the
+  kafka sink, a local JSON checkpoint file for the object-store sinks)
 
 Planned or partial work exists for additional chains and sinks, but the README below reflects the current runnable system.
+
+## Docker quickstart (no Kafka needed)
+
+One command starts eRPC + S3 storage + rpcstream; realtime blocks land as
+Parquet within a minute or two:
+
+```bash
+# S3-compatible storage (SeaweedFS stands in for MinIO here):
+S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin \
+  docker compose up -d --build
+
+# ...or straight into Databricks (needs a volume + PAT, see below):
+SINK_TYPE=databricks DATABRICKS_HOST=https://<ws>.cloud.databricks.com \
+  DATABRICKS_TOKEN=dapi... ERPC_BASE_URL=http://clv001:30041 \
+  docker compose up -d --build
+
+docker compose logs -f rpcstream   # engine.processed rows, *_sink.flushed files
+```
+
+eRPC upstreams are rendered at container start from the public endpoint
+catalog (https://evm-public-endpoints.erpc.cloud/), with a committed
+snapshot fallback (`docker/erpc/upstreams.fallback.yaml`), so a dead catalog
+can never break gateway startup. See `erpc.yaml` / `docker/erpc/`.
 
 ## Install
 
@@ -167,10 +196,14 @@ rpcstream config print
 
 `pipeline.yaml` describes:
 
+- sink selector (`sink: kafka | parquet_s3 | databricks`, or `SINK_TYPE` env)
 - chain and network
 - entities to ingest
-- RPC endpoint and inflight settings
-- Kafka connection and topic pattern
+- RPC endpoint and inflight settings (`ERPC_BASE_URL` env overrides `erpc.base_url`,
+  e.g. a fast remote gateway over tailnet)
+- object-store settings (`s3:` for `parquet_s3`, `databricks:` for `databricks`;
+  credentials always come from env vars, never from the file)
+- Kafka connection and topic pattern (only used by `sink: kafka`)
 - schema registry settings (`enabled`, `type: avro|protobuf`, `url`)
 - EOS settings
 - telemetry
@@ -183,19 +216,65 @@ The runtime mode is inferred from `from` and `to`:
 Example:
 
 ```yaml
+sink: parquet_s3   # or kafka | databricks (SINK_TYPE env wins)
+
 pipeline:
   from: "checkpoint"
 
 chain:
-  name: "bsc"
+  name: "ethereum"
   network: "mainnet"
 
 entities:
   - "block"
   - "transaction"
+  - "token_transfer"
+  - "log"
 ```
 
+## Sinks in detail
+
+### parquet_s3 — Parquet on S3-compatible storage
+
+Raw rows are buffered per entity and flushed as one Parquet object per
+flush under hive-style keys:
+
+```
+{prefix}/chain=<chain>-<network>/entity=<entity>/event_date=<date>/part-<first>-<last>.parquet
+```
+
+Filenames carry the cursor range, so a reprocessed range overwrites the
+same object (idempotent reruns; downstream bronze dedupes on
+`(block_number, id)`). Flush cadence is bounded by rows, cursor span, or
+time (`s3.flush_*`); delivery futures resolve on enqueue while durability
+is enforced at checkpoint time (the checkpoint file only advances past
+persisted objects).
+
+Works against MinIO, SeaweedFS, RustFS, or real S3 — only the endpoint and
+credentials change. The local stack (`docker-compose.yml`) runs SeaweedFS
+on `:9000` with a filer file-browser on `:8888`.
+
+### databricks — straight into a Unity Catalog volume
+
+Same Parquet layout as `parquet_s3`, but uploaded with the Files API to
+`/Volumes/<catalog>/<schema>/<volume>/...`, so Databricks SQL / dbt can
+query the raw layer with no local Spark cluster. Verified flow: create the
+volume once (`CREATE VOLUME raw.ethereum.landing`), mint a PAT (User
+Settings -> Developer -> Access tokens), then run with the sink selected:
+
+```bash
+SINK_TYPE=databricks DATABRICKS_HOST=https://<ws>.cloud.databricks.com \
+  DATABRICKS_TOKEN=dapi... docker compose up -d --build
+```
+
+Uploads cross the internet, so the defaults favor fewer, larger files than
+the LAN-oriented S3 sink (`flush_interval_sec: 600`). The token is only
+ever read from the environment and never logged or committed.
+
 ## Kafka topics
+
+Applies to `sink: kafka` only (object-store sinks use Parquet paths instead,
+see above).
 
 For EVM, the runtime can produce topics such as:
 
@@ -260,7 +339,12 @@ More detail:
 
 ```text
 chainlake-flow/
-├── pipeline.yaml
+├── pipeline.yaml          # single pipeline file; `sink:` selects the target
+├── docker-compose.yml     # erpc + seaweed + rpcstream (all sinks, one file)
+├── erpc.yaml              # eRPC gateway config (upstreams rendered at start)
+├── docker/
+│   ├── erpc/              # upstream catalog renderer + template + snapshot
+│   └── seaweed/           # S3-compatible storage image
 ├── docs/
 ├── tests/
 ├── scripts/
@@ -272,7 +356,7 @@ chainlake-flow/
     ├── planner/
     ├── runtime/
     ├── scheduler/
-    ├── sinks/
+    ├── sinks/             # kafka/ | storage (parquet_s3, databricks)
     └── state/
 ```
 
@@ -293,5 +377,7 @@ The project is currently optimized for:
 - low `ingestion_lag`
 - deterministic recovery
 - Kafka-native downstream integration
+- direct lakehouse landing (Parquet on S3 / Databricks Volumes) for
+  Spark + dbt medallion pipelines without operating Kafka
 
 For BSC-style fast block intervals, the current architecture prioritizes stable realtime ingestion over maximum backfill throughput.
