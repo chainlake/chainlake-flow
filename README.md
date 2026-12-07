@@ -289,6 +289,98 @@ Uploads cross the internet, so the defaults favor fewer, larger files than
 the LAN-oriented S3 sink (`flush_interval_sec: 600`). The token is only
 ever read from the environment and never logged or committed.
 
+## Backfills with Prefect
+
+Realtime ingestion runs 24/7 in docker compose. For **bounded historical
+backfills** (a date or block range), use the Prefect flow instead of manual
+commands — same code path (`run_ingest`), plus UI, retries, schedules, and
+API triggers via Prefect Cloud (free Hobby tier is enough: 5 deployments).
+
+One-time setup (needs a [Prefect Cloud](https://app.prefect.cloud) account):
+
+```bash
+export PREFECT_API_URL=https://api.prefect.cloud/api/accounts/<ACCT>/workspaces/<WS>
+export PREFECT_API_KEY=pnu_...
+prefect work-pool create clv001-process --type process
+prefect deploy --all            # registers flows/backfill.py:backfill
+```
+
+Start the self-hosted worker (runs flow runs in-process, inherits the
+compose env incl. sink + Databricks creds; backfills use a separate
+checkpoint file so realtime progress is untouched):
+
+```bash
+docker compose --profile worker up -d prefect-worker
+```
+
+Then trigger from anywhere — Prefect UI, a schedule, or a Databricks
+notebook:
+
+```python
+import os, requests
+PREFECT_API_URL = "https://api.prefect.cloud/api/accounts/<ACCT>/workspaces/<WS>"
+HEADERS = {"Authorization": f"Bearer {os.environ['PREFECT_API_KEY']}"}
+DEPLOYMENT_ID = "<from `prefect deployment ls`>"
+
+# by block range...
+params = {"from_block": 26570000, "to_block": 26570100,
+          "entities": ["block", "transaction", "log", "token_transfer"]}
+# ...or by date range (auto-resolved to blocks via eRPC binary search)
+# params = {"from_date": "2026-12-01", "to_date": "2026-12-07", "entities": [...]}
+
+r = requests.post(f"{PREFECT_API_URL}/deployments/{DEPLOYMENT_ID}/create_flow_run",
+                  json={"parameters": params}, headers=HEADERS, timeout=30)
+print(r.json()["id"])   # flow run id; watch it in the Prefect UI
+```
+
+## Backfills with Prefect
+
+Realtime ingestion runs 24/7 in docker compose. For **bounded historical
+backfills** (a date or block range), use the Prefect flow instead of manual
+commands — same code path (`run_ingest`), plus UI, retries, schedules, and
+API triggers via Prefect Cloud (free Hobby tier is enough: 5 deployments).
+
+One-time setup (needs a [Prefect Cloud](https://app.prefect.cloud) account):
+
+```bash
+export PREFECT_API_URL=https://api.prefect.cloud/api/accounts/<ACCT>/workspaces/<WS>
+export PREFECT_API_KEY=pnu_...
+prefect work-pool create clv001-process --type process
+prefect deploy --all          # registers flows/backfill.py:backfill
+```
+
+Start the self-hosted worker (runs flow runs in-process, inherits the
+compose env incl. sink + Databricks creds; backfills use a separate
+checkpoint file so realtime progress is untouched):
+
+```bash
+docker compose --profile worker up -d prefect-worker
+```
+
+Then trigger from anywhere — Prefect UI, a schedule, or a Databricks
+notebook:
+
+```python
+import os, requests
+PREFECT_API_URL = "https://api.prefect.cloud/api/accounts/<ACCT>/workspaces/<WS>"
+HEADERS = {"Authorization": f"Bearer {os.environ['PREFECT_API_KEY']}"}
+DEPLOYMENT_ID = "<from `prefect deployment ls`>"
+
+# by block range...
+params = {"from_block": 26570000, "to_block": 26570100,
+          "entities": ["block", "transaction", "log", "token_transfer"]}
+# ...or by date range (auto-resolved to blocks via eRPC binary search)
+# params = {"from_date": "2026-12-01", "to_date": "2026-12-07", "entities": [...]}
+
+r = requests.post(f"{PREFECT_API_URL}/deployments/{DEPLOYMENT_ID}/create_flow_run",
+                  json={"parameters": params}, headers=HEADERS, timeout=30)
+print(r.json()["id"])   # flow run id; watch it in the Prefect UI
+```
+
+VPS auto-update: `docker compose --profile auto-update up -d` runs
+Watchtower, which pulls the latest CI-built image on every push to `main`
+(requires a one-time `docker login` to ACR on the host).
+
 ## Kafka topics
 
 Applies to `sink: kafka` only (object-store sinks use Parquet paths instead,

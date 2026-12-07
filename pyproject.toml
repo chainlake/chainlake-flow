@@ -37,6 +37,8 @@ dependencies = [
   # object-storage sink (parquet_s3): Parquet encode + S3/MinIO client
   "pyarrow>=14.0.0",
   "s3fs>=2024.2.0",
+  # workflow orchestration client (Prefect Cloud worker + flow SDK)
+  "prefect>=3.0",
 ]
 
 [project.optional-dependencies]

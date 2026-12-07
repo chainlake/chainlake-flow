@@ -79,5 +79,6 @@ COPY --from=builder /opt/venv /opt/venv
 
 # copy application code last (max cache efficiency)
 COPY rpcstream /app/rpcstream
+COPY flows /app/flows
 
 CMD ["rpcstream"]

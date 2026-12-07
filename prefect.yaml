@@ -1,0 +1,35 @@
+# Prefect deployments for chainlake-flow.
+#
+# Apply with (needs PREFECT_API_URL + PREFECT_API_KEY in env):
+#   prefect deploy --all
+#
+# The work pool `clv001-process` (type: process) must exist first, once:
+#   prefect work-pool create clv001-process --type process
+#
+# Flow runs execute INSIDE the prefect-worker container (process worker),
+# inheriting its environment (SINK_TYPE, ERPC_BASE_URL, DATABRICKS_* from
+# compose/.env). No per-run containers, no extra image pulls.
+# Backfills use their own checkpoint file so they never clobber the
+# realtime pipeline's checkpoint (see compose worker service env).
+
+prefect-version: 3.*
+
+deployments:
+  - name: eth-backfill-to-databricks
+    entrypoint: flows/backfill.py:backfill
+    description: >
+      Bounded ETH historical ingestion (block range or date range) into the
+      configured sink. Dates are resolved to blocks via eRPC binary search.
+      Idempotent: reruns overwrite the same cursor-range objects.
+    work_pool:
+      name: clv001-process
+    parameters:
+      from_block: null
+      to_block: null
+      from_date: null
+      to_date: null
+      entities:
+        - block
+        - transaction
+        - log
+        - token_transfer

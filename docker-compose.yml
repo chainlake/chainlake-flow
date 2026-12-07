@@ -136,6 +136,9 @@ services:
     image: ${RPCSTREAM_IMAGE:-chainlake-flow-rpcstream:latest}
     build: .
     container_name: rpcstream
+    # Watchtower (auto-update profile) only touches labeled containers.
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
     network_mode: host
     depends_on:
       erpc:
@@ -167,6 +170,63 @@ services:
       - ./pipeline.yaml:/app/pipeline.yaml:ro
       - rpcstream-data:/app/data
     command: ["rpcstream", "--from", "chainhead"]
+
+  # Prefect worker (process pool): runs backfill flows in-process.
+  # Opt-in everywhere: `docker compose --profile worker up -d prefect-worker`.
+  # Needs PREFECT_API_URL + PREFECT_API_KEY (Prefect Cloud, Hobby tier free).
+  # Inherits the full rpcstream env (sink, eRPC, Databricks creds) so flows
+  # behave exactly like manual runs; backfills use a SEPARATE checkpoint
+  # file so they never clobber the realtime pipeline's progress.
+  prefect-worker:
+    profiles: ["worker"]
+    image: ${RPCSTREAM_IMAGE:-chainlake-flow-rpcstream:latest}
+    container_name: rpcstream-prefect-worker
+    command: ["prefect", "worker", "start", "--pool", "clv001-process"]
+    # Host networking like rpcstream: bridge MTU breaks TLS handshakes
+    # to external endpoints on WG-tunnel hosts; host netns avoids it.
+    network_mode: host
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      PREFECT_API_URL: ${PREFECT_API_URL:-}
+      PREFECT_API_KEY: ${PREFECT_API_KEY:-}
+      PIPELINE_CONFIG: /app/pipeline.yaml
+      SINK_TYPE: ${SINK_TYPE:-parquet_s3}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      DATABRICKS_HOST: ${DATABRICKS_HOST:-}
+      DATABRICKS_TOKEN: ${DATABRICKS_TOKEN:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL-http://clv001:30041}
+      S3_CHECKPOINT_PATH: /app/data/checkpoint-backfill.json
+      DATABRICKS_CHECKPOINT_PATH: /app/data/checkpoint-backfill.json
+    volumes:
+      - ./pipeline.yaml:/app/pipeline.yaml:ro
+      - rpcstream-data:/app/data
+    deploy:
+      resources:
+        reservations:
+          cpus: "0.2"
+          memory: 256M
+        limits:
+          cpus: "2"
+          memory: 1G
+
+  # Watchtower: auto-pull CI-built images on push to main (VPS only).
+  # Runs only with --profile auto-update, and only updates containers
+  # carrying the com.centurylinklabs.watchtower.enable=true label.
+  # Prerequisite (once per host): docker login to ACR so the registry
+  # check + pull succeed; the host's ~/.docker/config.json is mounted
+  # read-only for that purpose.
+  #   docker compose --profile auto-update up -d watchtower
+  watchtower:
+    profiles: ["auto-update"]
+    image: containrrr/watchtower:latest
+    container_name: rpcstream-watchtower
+    command: --interval 300 --label-enable --cleanup
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DOCKER_CONFIG_JSON:-/home/ubuntu/.docker/config.json}:/root/.docker/config.json:ro
 
 volumes:
   seaweed-data:
