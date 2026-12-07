@@ -466,22 +466,28 @@ class ParquetS3Sink:
                 # ping = time since last flush (useful for Kuma's latency chart)
                 ping = int((time.time() - getattr(self, "_last_flush_ts", time.time())) * 1000)
                 self._last_flush_ts = time.time()
-                # build URL with msg/ping, fire in background thread
-                sep = "&" if "?" in self.kuma_push_url else "?"
-                url = f"{self.kuma_push_url}{sep}status=up&msg={msg}&ping={ping}"
+                # build URL with msg/ping, fire in background thread (msg must be URL-encoded)
+                import urllib.parse
 
-                def _push():
+                sep = "&" if "?" in self.kuma_push_url else "?"
+                url = f"{self.kuma_push_url}{sep}status=up&msg={urllib.parse.quote(msg, safe='')}&ping={ping}"
+                if self.logger:
+                    self.logger.info("kuma.push", url=url, msg=msg, ping=ping)
+
+                def _push(u=url):
                     try:
                         import urllib.request
 
-                        with urllib.request.urlopen(url, timeout=5) as _:
+                        with urllib.request.urlopen(u, timeout=5) as _:
                             pass
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        if self.logger:
+                            self.logger.warn("kuma.push_failed", error=str(exc))
 
                 asyncio.create_task(asyncio.to_thread(_push))
-            except Exception:
-                pass
+            except Exception as exc:
+                if self.logger:
+                    self.logger.warn("kuma.push_setup_failed", error=str(exc))
         return {"files": [k for k, _ in files], "rows": total_rows}
 
     def _build_table(self, entity: str, rows: list[dict[str, Any]]):
