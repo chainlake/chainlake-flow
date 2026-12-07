@@ -1,34 +1,16 @@
-"""Offline tests for the backfill flow helpers (no network, no Prefect Cloud)."""
+"""Offline tests for block-range resolution (no network, no Prefect needed).
 
-import sys
-import types
-
-# prefect requires Python <=3.13 and the repo image pins 3.11; the sandbox
-# runs 3.14, so stub the three decorators used by flows/backfill.py.
-_prefect = types.ModuleType("prefect")
-
-
-def _identity_decorator(*dargs, **dkwargs):
-    def wrap(fn):
-        fn._prefect_stub_kwargs = dkwargs
-        return fn
-
-    if dargs and callable(dargs[0]) and len(dargs) == 1 and not dkwargs:
-        return wrap(dargs[0])
-    return wrap
-
-
-_prefect.flow = _identity_decorator
-_prefect.task = _identity_decorator
-_prefect.get_run_logger = lambda: types.SimpleNamespace(
-    info=print, warning=print, error=print
-)
-sys.modules.setdefault("prefect", _prefect)
+resolve_range / resolve_date_to_block live in rpcstream.utils.block_range,
+a dependency-free module shared by the Prefect flow and any future trigger
+(cron poller, CLI).
+"""
 
 import httpx
 import pytest
 
-from flows.backfill import resolve_date_to_block, resolve_range
+from rpcstream.utils.block_range import resolve_date_to_block, resolve_range
+
+from rpcstream.utils.block_range import resolve_date_to_block, resolve_range
 
 
 def _mock_rpc(timestamps: dict[int, int], head: int):
