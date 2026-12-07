@@ -197,3 +197,15 @@ def test_dlq_goes_to_underscore_dlq_prefix():
     run(go())
     urls = [p["url"] for p in client.puts]
     assert any("/entity=_dlq/" in u for u in urls), urls
+
+
+def test_empty_prefix_has_no_leading_slash():
+    sink = make_sink(prefix="")
+    assert sink._key_prefix() == ""
+    key = sink._object_key("block", [fake_block(1)], 100, 100)
+    assert key == ("chain=ethereum-mainnet/entity=block/event_date=2025-12-29/"
+                   "part-0000000100-0000000100.parquet")
+    assert not key.startswith("/")
+    sink2 = make_sink(prefix="raw")
+    key2 = sink2._object_key("block", [fake_block(1)], 100, 100)
+    assert key2.startswith("raw/chain=")

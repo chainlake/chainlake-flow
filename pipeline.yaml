@@ -114,7 +114,10 @@ databricks:
   catalog: raw
   schema: ethereum
   volume: landing
-  prefix: raw
+  # No inner prefix: the catalog.schema.volume path already scopes the raw
+  # zone, so objects land directly under chain=<chain>-<network>/... .
+  # (Empty string is valid; keep a value here only to add an extra level.)
+  prefix: ""
   flush_max_blocks: 200
   flush_interval_sec: 600
   flush_max_rows: 500_000

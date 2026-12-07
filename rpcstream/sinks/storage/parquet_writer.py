@@ -505,6 +505,12 @@ class ParquetS3Sink:
                 f"rows={len(rows)} sample_types={sample}: {exc}"
             ) from exc
 
+    def _key_prefix(self) -> str:
+        """Object-key prefix. Empty string means keys start at the bucket /
+        volume root (e.g. no redundant ``raw/`` segment when the catalog or
+        volume already scopes the raw zone)."""
+        return f"{self.prefix}/" if self.prefix else ""
+
     def _object_key(
         self, entity: str, rows: list[dict[str, Any]], first: int | None, last: int | None
     ) -> str:
@@ -515,7 +521,7 @@ class ParquetS3Sink:
         else:
             stem = f"part-seq-{self._flush_seq:06d}"
         return (
-            f"{self.prefix}/chain={self.chain_slug}/entity={entity}/"
+            f"{self._key_prefix()}chain={self.chain_slug}/entity={entity}/"
             f"event_date={date}/{stem}.parquet"
         )
 
@@ -584,7 +590,7 @@ class ParquetS3Sink:
             handle.write(data)
 
     def _write_checkpoint_mirror_sync(self, payload: dict[str, Any]):
-        key = f"{self.prefix}/_checkpoint/checkpoint.json"
+        key = f"{self._key_prefix()}_checkpoint/checkpoint.json"
         self._put_bytes(key, json.dumps(payload).encode("utf-8"))
 
     # -- futures ------------------------------------------------------------
