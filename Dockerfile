@@ -13,7 +13,7 @@ WORKDIR /app
 # rustc/cargo come from trixie-backports (trixie main only ships 1.85, but
 # the Avro crate tree needs >= 1.88 for let-chains). No rustup download is
 # needed, which also removes a whole class of CI flakiness (see git history).
-RUN printf 'Types: deb\nURIs: %s\nSuites: trixie-backports\nComponents: main\n' "${APT_MIRROR}" > /etc/apt/sources.list.d/backports.sources \
+RUN MIRROR="${APT_MIRROR%/}"; case "$MIRROR" in */debian) ;; *) MIRROR="$MIRROR/debian";; esac; printf 'Types: deb\nURIs: %s\nSuites: trixie-backports\nComponents: main\n' "$MIRROR" > /etc/apt/sources.list.d/backports.sources \
     && sed -i "s|https\?://deb.debian.org|${APT_MIRROR}|g; s|https\?://security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null; \
     sed -i "s|https\?://deb.debian.org|${APT_MIRROR}|g; s|https\?://security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null; \
     for i in 1 2 3; do apt-get update && break || sleep 15; done; \
