@@ -166,30 +166,50 @@ services:
       # Unset ERPC_BASE_URL to use the default below; set it empty to fall
       # back to the compose-local erpc service (pipeline yaml base_url).
       ERPC_BASE_URL: ${ERPC_BASE_URL-http://clv001:30041}
+      HEALTH_PORT: ${HEALTH_PORT:-8080}
     volumes:
       - ./pipeline.yaml:/app/pipeline.yaml:ro
       - rpcstream-data:/app/data
     command: ["rpcstream", "--from", "chainhead"]
 
-  # Prefect worker (process pool): runs backfill flows in-process.
-  # Opt-in everywhere: `docker compose --profile worker up -d prefect-worker`.
-  # Needs PREFECT_API_URL + PREFECT_API_KEY (Prefect Cloud, Hobby tier free).
-  # Inherits the full rpcstream env (sink, eRPC, Databricks creds) so flows
-  # behave exactly like manual runs; backfills use a SEPARATE checkpoint
-  # file so they never clobber the realtime pipeline's progress.
+  # Prefect OSS server (self-hosted, SQLite). No cloud account needed.
+  # Prefect worker runs backfill flows in-process, same code path as manual.
+  # Backfills use a SEPARATE checkpoint file so they never clobber realtime.
+  prefect-server:
+    profiles: ["prefect"]
+    image: prefecthq/prefect:3.9.6-python3.11
+    container_name: prefect-server
+    command: prefect server start --host 0.0.0.0 --port 4200
+    ports:
+      - "4200:4200"
+    volumes:
+      - prefect-data:/root/.prefect
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          cpus: "0.2"
+          memory: 256M
+        limits:
+          cpus: "1"
+          memory: 800M
+
   prefect-worker:
-    profiles: ["worker"]
+    profiles: ["prefect"]
     image: ${RPCSTREAM_IMAGE:-chainlake-flow-rpcstream:latest}
     container_name: rpcstream-prefect-worker
     command: ["prefect", "worker", "start", "--pool", "clv001-process"]
     # Host networking like rpcstream: bridge MTU breaks TLS handshakes
     # to external endpoints on WG-tunnel hosts; host netns avoids it.
+    # Also lets the worker reach prefect-server via localhost:4200.
     network_mode: host
+    depends_on:
+      prefect-server:
+        condition: service_started
     restart: unless-stopped
     working_dir: /app
     environment:
-      PREFECT_API_URL: ${PREFECT_API_URL:-}
-      PREFECT_API_KEY: ${PREFECT_API_KEY:-}
+      PREFECT_API_URL: http://localhost:4200/api
       PIPELINE_CONFIG: /app/pipeline.yaml
       SINK_TYPE: ${SINK_TYPE:-parquet_s3}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
@@ -211,6 +231,24 @@ services:
           cpus: "2"
           memory: 1G
 
+  uptime-kuma:
+    profiles: ["kuma"]
+    image: louislam/uptime-kuma:1
+    container_name: uptime-kuma
+    ports:
+      - "3001:3001"
+    volumes:
+      - uptime-data:/app/data
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          cpus: "0.1"
+          memory: 128M
+        limits:
+          cpus: "0.5"
+          memory: 400M
+
   # Watchtower: auto-pull CI-built images on push to main (VPS only).
   # Runs only with --profile auto-update, and only updates containers
   # carrying the com.centurylinklabs.watchtower.enable=true label.
@@ -231,3 +269,5 @@ services:
 volumes:
   seaweed-data:
   rpcstream-data:
+  prefect-data:
+  uptime-data:

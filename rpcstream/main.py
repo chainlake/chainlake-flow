@@ -549,15 +549,32 @@ async def run_pipeline(*, config_path: str | None = None, config=None):
         )
         
         # -------------------------
-        # RUN PIPELINE
+        # HEALTH ENDPOINT + RUN PIPELINE
         # -------------------------
+        health_port = int(os.getenv("HEALTH_PORT", "8080") or "8080")
+        health_task = None
+        if health_port > 0:
+            try:
+                from rpcstream.utils.health import serve_health
+
+                health_task = asyncio.create_task(
+                    serve_health(engine, port=health_port)
+                )
+            except Exception:
+                health_task = None
         cursor_source = build_cursor_source(
             runtime,
             tracker,
             observability=observability,
             resume_cursor=resume_cursor,
         )
-        await engine.run_stream(cursor_source, shutdown_event=shutdown_event)
+        try:
+            await engine.run_stream(cursor_source, shutdown_event=shutdown_event)
+        finally:
+            if health_task is not None:
+                health_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await health_task
         
     finally:
         if tracker is not None:
