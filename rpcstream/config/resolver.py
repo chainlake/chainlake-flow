@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Dict, Any
+import os
 
 from rpcstream.adapters import build_chain_adapter
 from rpcstream.config.builder import (
@@ -244,7 +245,9 @@ def resolve(cfg, adapter=None) -> RuntimeConfig:
     entities = cfg.entities
     internal_entities = adapter.resolve_internal_entities(cfg.entities)
 
-    sink_type = str(getattr(cfg, "sink", "kafka") or "kafka").strip().lower()
+    # SINK_TYPE env overrides the pipeline.yaml `sink:` value (same convention
+    # as ERPC_BASE_URL / S3_* / DATABRICKS_*), so one file serves all targets.
+    sink_type = str(os.getenv("SINK_TYPE") or getattr(cfg, "sink", "kafka") or "kafka").strip().lower()
     s3 = None
     if sink_type == "parquet_s3":
         s3 = S3Runtime(**build_s3_config(cfg))

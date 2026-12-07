@@ -276,7 +276,7 @@ class ParquetS3Sink:
                 pass
             except Exception as exc:
                 if self.logger:
-                    self.logger.warn("parquet_s3.flush_loop_stop_failed", error=str(exc))
+                    self.logger.warn(f"{self._sink_name}.flush_loop_stop_failed", error=str(exc))
         await self._flush()
 
     async def _flush_loop(self):
@@ -293,7 +293,7 @@ class ParquetS3Sink:
                     except Exception as exc:
                         if self.logger:
                             self.logger.error(
-                                "parquet_s3.background_flush_failed",
+                                f"{self._sink_name}.background_flush_failed",
                                 error=str(exc),
                             )
         except asyncio.CancelledError:
@@ -440,7 +440,7 @@ class ParquetS3Sink:
 
             if self.logger:
                 self.logger.error(
-                    "parquet_s3.flush_failed",
+                    f"{self._sink_name}.flush_failed",
                     error=str(exc),
                     traceback=_tb.format_exc()[-4000:],
                 )
@@ -450,7 +450,7 @@ class ParquetS3Sink:
         self.rows_written += total_rows
         if self.logger:
             self.logger.info(
-                "parquet_s3.flushed",
+                f"{self._sink_name}.flushed",
                 files=len(files),
                 rows=total_rows,
                 keys=[k for k, _ in files],
@@ -474,7 +474,7 @@ class ParquetS3Sink:
                 self._json_fallback_warned.add(entity)
                 if self.logger:
                     self.logger.warn(
-                        "parquet_s3.json_fallback",
+                        f"{self._sink_name}.json_fallback",
                         entity=entity,
                         reason="no declared EntitySchema; storing rows as JSON strings",
                     )
@@ -560,7 +560,7 @@ class ParquetS3Sink:
             await asyncio.to_thread(self._write_checkpoint_mirror_sync, payload)
         except Exception as exc:
             if self.logger:
-                self.logger.warn("parquet_s3.checkpoint_mirror_failed", error=str(exc))
+                self.logger.warn(f"{self._sink_name}.checkpoint_mirror_failed", error=str(exc))
 
     def _write_checkpoint_file_sync(self, payload: dict[str, Any]):
         directory = os.path.dirname(os.path.abspath(self.checkpoint_path))
