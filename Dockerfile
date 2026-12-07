@@ -4,21 +4,25 @@ FROM python:3.11-slim AS builder
 # CN-friendly mirrors (override with --build-arg for non-CN environments).
 ARG APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn
 ARG UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-ARG RUSTUP_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/rustup
 ENV UV_DEFAULT_INDEX=${UV_INDEX_URL} \
-    PIP_INDEX_URL=${UV_INDEX_URL} \
-    RUSTUP_DIST_SERVER=${RUSTUP_MIRROR} \
-    RUSTUP_UPDATE_ROOT=${RUSTUP_MIRROR}
+    PIP_INDEX_URL=${UV_INDEX_URL}
 
 WORKDIR /app
 
-# system deps: Kafka headers + C linker for Rust (maturin needs cc to link .so)
-RUN sed -i "s|https\?://deb.debian.org|${APT_MIRROR}|g; s|https\?://security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null; \
+# system deps: Kafka headers + C linker + Rust toolchain for maturin.
+# rustc/cargo come from trixie-backports (trixie main only ships 1.85, but
+# the Avro crate tree needs >= 1.88 for let-chains). No rustup download is
+# needed, which also removes a whole class of CI flakiness (see git history).
+RUN printf 'Types: deb\nURIs: %s\nSuites: trixie-backports\nComponents: main\n' "${APT_MIRROR}" > /etc/apt/sources.list.d/backports.sources \
+    && sed -i "s|https\?://deb.debian.org|${APT_MIRROR}|g; s|https\?://security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null; \
     sed -i "s|https\?://deb.debian.org|${APT_MIRROR}|g; s|https\?://security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null; \
-    apt-get update && apt-get install -y --no-install-recommends \
+    for i in 1 2 3; do apt-get update && break || sleep 15; done; \
+    apt-get install -y --no-install-recommends \
     librdkafka-dev \
     curl \
     gcc \
+    rustc/trixie-backports \
+    cargo/trixie-backports \
     && rm -rf /var/lib/apt/lists/*
 
 # cargo registry mirror (rsproxy) so `maturin build` doesn't crawl via tunnel
@@ -29,7 +33,7 @@ RUN mkdir -p /root/.cargo && printf '[source.crates-io]\nreplace-with = "rsproxy
 RUN curl -LsSf https://astral.sh/uv/install.sh -o /tmp/uv-install.sh \
     && sh /tmp/uv-install.sh \
     && rm /tmp/uv-install.sh
-ENV PATH="/root/.cargo/bin:/root/.local/bin:$PATH"
+ENV PATH="/root/.local/bin:$PATH"
 
 # copy only dependency files first (for caching)
 COPY pyproject.toml uv.lock ./
@@ -41,13 +45,10 @@ RUN uv venv /opt/venv
 RUN uv pip install --python /opt/venv/bin/python .
 
 # ---------- chainlake_avro: Rust PyO3 GIL-free Avro encoder ----------
-# Bootstrap binary comes from the official CDN (small, one-off); the heavy
-# toolchain layers come from RUSTUP_MIRROR (tuna). RUSTUP_DIST_SERVER is
-# honored by rustup-init for the toolchain download.
-RUN curl --proto '=https' --tlsv1.2 -sSf https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init \
-    && chmod +x /tmp/rustup-init \
-    && /tmp/rustup-init -y --profile minimal --default-toolchain stable --no-modify-path \
-    && rm /tmp/rustup-init
+# Uses the distro rustc/cargo from trixie-backports (installed above).
+# Deliberately no rustup download: third-party CDN + manifest fetches have
+# repeatedly broken CI (tuna reset connections; static.rust-lang.org layout
+# drift), while distro packages are pinned and mirror-friendly.
 COPY chainlake_avro /app/chainlake_avro
 RUN uv pip install maturin --python /opt/venv/bin/python \
     && cd /app/chainlake_avro \

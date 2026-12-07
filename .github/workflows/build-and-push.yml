@@ -54,7 +54,6 @@ jobs:
           build-args: |
             APT_MIRROR=https://deb.debian.org
             UV_INDEX_URL=https://pypi.org/simple
-            RUSTUP_MIRROR=https://static.rust-lang.org/rustup
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
