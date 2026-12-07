@@ -17,12 +17,8 @@ RUN MIRROR="${APT_MIRROR%/}"; case "$MIRROR" in */debian) ;; *) MIRROR="$MIRROR/
     && sed -i "s|https\?://deb.debian.org|${APT_MIRROR}|g; s|https\?://security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null; \
     sed -i "s|https\?://deb.debian.org|${APT_MIRROR}|g; s|https\?://security.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list 2>/dev/null; \
     for i in 1 2 3; do apt-get update && break || sleep 15; done; \
-    apt-get install -y --no-install-recommends \
-    librdkafka-dev \
-    curl \
-    gcc \
-    rustc/trixie-backports \
-    cargo/trixie-backports \
+    apt-get install -y --no-install-recommends librdkafka-dev curl gcc \
+    && apt-get install -y --no-install-recommends -t trixie-backports rustc cargo \
     && rm -rf /var/lib/apt/lists/*
 
 # cargo registry mirror (rsproxy) so `maturin build` doesn't crawl via tunnel
