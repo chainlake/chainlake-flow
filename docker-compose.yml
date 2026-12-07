@@ -1,35 +1,160 @@
-# Containerized rpcstream ingestion job.
+# Unified rpcstream compose: one file for all sinks (kafka | parquet_s3 | databricks).
+# The sink is just config: pipeline.yaml `sink:` + SINK_TYPE env override below.
 #
-# Equiv to manually running, from the repo root:
-#   source .venv/bin/activate
-#   pip install -e .
-#   rpcstream --from latest
+# Examples (from the repo root):
+#   # Kafka (default): needs reachable Kafka + optional ./.env / certs mounts
+#   #   (see notes); erpc/seaweed below are only used by non-kafka sinks.
+#   docker compose up -d --build rpcstream
 #
-# Usage:
-#   docker compose up -d --build     # first run builds the image
-#   docker compose logs -f rpcstream # follow job output
-#   docker compose logs -f --tail 100 rpcstream # Shows the most recent 100 lines first, then streams new ones
-#   docker compose down              # stop
+#   # Local S3 (SeaweedFS, no Kafka):
+#   S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin \
+#     docker compose up -d --build
+#
+#   # Databricks Volumes (no Kafka, no local S3):
+#   SINK_TYPE=databricks DATABRICKS_HOST=https://<ws>.cloud.databricks.com \
+#     DATABRICKS_TOKEN=dapi... ERPC_BASE_URL=http://clv001:30041 \
+#     docker compose up -d --build
+#
+#   docker compose logs -f rpcstream            # follow job output
+#   docker compose down                         # stop
+#   docker compose down -v                      # stop + wipe data volumes
+#
+# Services:
+#   - erpc-init   renders erpc.yaml upstreams from the public endpoint catalog
+#                 at every start (falls back to the committed snapshot if the
+#                 catalog is unreachable, so a dead catalog can never
+#                 CrashLoop the gateway). Overwrites ./erpc.yaml in place.
+#   - erpc        official ghcr.io/erpc/erpc gateway (see erpc.yaml) on
+#                 http://localhost:4000, path /main/evm/<chainId>.
+#   - seaweed     SeaweedFS S3-compatible storage (bucket "lakehouse") on
+#                 http://localhost:9000, filer file-browser UI on :8888.
+#                 Any S3-compatible store works here (MinIO, RustFS, ...):
+#                 rpcstream/Spark/dbt only speak the S3 API.
+#   - rpcstream   ingestion: eRPC -> Kafka topics | S3 Parquet objects |
+#                 Databricks Volume Parquet, per SINK_TYPE.
+#
+# Afterwards (parquet_s3):
+#   - Filer file browser: http://localhost:8888 (no login; browse buckets)
+#   - Objects land in bucket "lakehouse" under raw/chain=<chain>-<network>/...
+#   - Checkpoint survives restarts in the rpcstream-data volume.
+#   - SeaweedFS data persists in the seaweed-data volume.
+#
+# Afterwards (databricks):
+#   - Objects land in /Volumes/<catalog>/<schema>/<volume>/raw/chain=...
+#     (see pipeline.yaml `databricks:` section; needs DATABRICKS_* env).
 #
 # Notes:
-#   - network_mode: host lets the container reach clh001 (Kafka) and
-#     clv001 (eRPC, from pipeline.yaml) exactly as on the host.
-#   - The app auto-loads .env from its cwd (/app), so we only mount it.
-#   - KAFKA_CA_PATH points at a host path; mount that dir read-only.
-#   - Code is baked into the image; after editing rpcstream/, re-run
-#     `docker compose up -d --build`.
-
+#   - network_mode: host lets the rpcstream container reach eRPC
+#     (localhost:4000), S3 (localhost:9000) and Kafka hosts exactly as on
+#     the host.
+#   - erpc has no container healthcheck (same as chainlake-infra's erpc
+#     docker setup); if rpcstream starts before erpc is warm it restarts once
+#     via restart: unless-stopped and resumes from the checkpoint file.
+#   - The S3 bucket is auto-created by rpcstream on first flush; no init
+#     container needed.
+#   - Code is baked into the image; after editing rpcstream/, re-run with
+#     --build. pipeline.yaml / erpc.yaml are mounted read-only so
+#     config edits do NOT need a rebuild, just a container restart.
+#   - SeaweedFS image: built from docker/seaweed/Dockerfile (official GitHub
+#     release binary on scratch). If the image already exists locally, plain
+#     `up` reuses it without downloading.
+#   - Kafka TLS setups: the app auto-loads .env from its cwd (/app); mount
+#     your .env and CA dir if needed, e.g.:
+#       volumes:
+#         - ./.env:/app/.env:ro
+#         - /path/to/certs:/certs:ro   # + KAFKA_CA_PATH env
+#
 services:
+  # Renders erpc.yaml upstreams from the public endpoint catalog at every
+  # start (https://evm-public-endpoints.erpc.cloud/). Falls back to the
+  # committed snapshot (docker/erpc/upstreams.fallback.yaml) if the catalog
+  # is unreachable, so a dead catalog can never CrashLoop the gateway.
+  # Overwrites the ./erpc.yaml bind mount in place; erpc below starts after.
+  erpc-init:
+    image: python:3.11-slim
+    container_name: rpcstream-erpc-init
+    restart: "no"
+    volumes:
+      - ./docker/erpc:/tpl:ro
+      - ./erpc.yaml:/erpc.yaml
+    command: >
+      python /tpl/render_upstreams.py --chains 1,56
+      --template /tpl/erpc.template.yaml
+      --fallback /tpl/upstreams.fallback.yaml
+      --out /erpc.yaml
+
+  erpc:
+    image: ghcr.io/erpc/erpc:latest
+    container_name: rpcstream-erpc
+    command: /erpc-server
+    restart: unless-stopped
+    depends_on:
+      erpc-init:
+        condition: service_completed_successfully
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./erpc.yaml:/erpc.yaml:ro
+    deploy:
+      resources:
+        reservations:
+          cpus: "0.2"
+          memory: 256M
+        limits:
+          cpus: "1"
+          memory: 1G
+
+  seaweed:
+    build:
+      context: ./docker/seaweed
+      args:
+        SEAWEED_VERSION: "4.56"
+    image: seaweedfs-local:latest
+    container_name: rpcstream-seaweed
+    command: server -dir=/data -master.port=9333 -volume.port=8080 -s3 -s3.port=8333 -s3.allowEmptyFolder=false -filer -ip=0.0.0.0
+    restart: unless-stopped
+    ports:
+      - "9000:8333"
+      - "8888:8888"
+    volumes:
+      - seaweed-data:/data
+    tmpfs:
+      - /tmp
+
   rpcstream:
     build: .
     container_name: rpcstream
     network_mode: host
+    depends_on:
+      erpc:
+        condition: service_started
+      seaweed:
+        condition: service_started
     restart: unless-stopped
     working_dir: /app
     environment:
       PIPELINE_CONFIG: /app/pipeline.yaml
+      # Sink selector: kafka | parquet_s3 | databricks (default parquet_s3).
+      # The pipeline.yaml `sink:` value is used when this is empty/unset.
+      SINK_TYPE: ${SINK_TYPE:-parquet_s3}
+      # Object-storage sink (parquet_s3) credentials; any S3-compatible store.
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      # Databricks target (sink=databricks): workspace host + PAT, from the
+      # environment only -- never commit these. Get a token at User Settings
+      # -> Developer -> Access tokens.
+      DATABRICKS_HOST: ${DATABRICKS_HOST:-}
+      DATABRICKS_TOKEN: ${DATABRICKS_TOKEN:-}
+      # Fast remote eRPC over tailnet (clv001 has direct public-RPC access;
+      # local eRPC goes through the WG tunnel and is ~10x slower).
+      # Unset ERPC_BASE_URL to use the default below; set it empty to fall
+      # back to the compose-local erpc service (pipeline yaml base_url).
+      ERPC_BASE_URL: ${ERPC_BASE_URL-http://clv001:30041}
     volumes:
       - ./pipeline.yaml:/app/pipeline.yaml:ro
-      - ./.env:/app/.env:ro
-      - /home/ubuntu/certs:/home/ubuntu/certs:ro
-    command: ["rpcstream", "--from", "latest"]
+      - rpcstream-data:/app/data
+    command: ["rpcstream", "--from", "chainhead"]
+
+volumes:
+  seaweed-data:
+  rpcstream-data:

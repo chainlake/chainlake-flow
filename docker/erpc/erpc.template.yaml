@@ -1,4 +1,4 @@
-# Local eRPC gateway for docker-compose.seaweedfs.yml.
+# Local eRPC gateway for docker-compose.yml.
 #
 # Mirrors apps/erpc/erpc-config.yaml from chainlake-infra (same official
 # image ghcr.io/erpc/erpc, same project id "main", same BSC upstreams) with

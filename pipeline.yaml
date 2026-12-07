@@ -7,7 +7,7 @@
 #
 # Local docker (SeaweedFS, no Kafka):
 #   S3_ACCESS_KEY=minioadmin S3_SECRET_KEY=minioadmin \
-#     docker compose -f docker-compose.seaweedfs.yml up -d --build
+#     docker compose -f docker-compose.yml up -d --build
 # Browse objects at http://localhost:8888 (filer file browser, no login),
 # bucket "lakehouse", prefix "raw/chain=<chain>-<network>/...".
 logLevel: info
@@ -31,7 +31,7 @@ entities:
 
 erpc:
   project_id: main
-  # Compose-local eRPC gateway (docker-compose.seaweedfs.yml -> erpc service).
+  # Compose-local eRPC gateway (docker-compose.yml -> erpc service).
   # rpcstream runs with network_mode: host, so localhost:4000 is the
   # published eRPC port. Full RPC path becomes
   # http://localhost:4000/main/evm/1.
