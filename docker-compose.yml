@@ -259,49 +259,6 @@ services:
           cpus: "0.5"
           memory: 400M
 
-  beszel-hub:
-    profiles: ["kuma"]
-    image: henrygd/beszel
-    container_name: beszel-hub
-    ports:
-      - "8090:8090"
-    volumes:
-      - beszel-data:/beszel_data
-    restart: unless-stopped
-    deploy:
-      resources:
-        reservations:
-          cpus: "0.1"
-          memory: 128M
-        limits:
-          cpus: "0.5"
-          memory: 400M
-
-  beszel-agent:
-    profiles: ["kuma"]
-    image: henrygd/beszel-agent
-    container_name: beszel-agent
-    network_mode: host
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      # Hub is on the same host (port 8090 published by beszel-hub). Host
-      # network is required so the agent can see host CPU/mem/disk.
-      HUB_URL: http://localhost:8090
-      # TOKEN/KEY are injected after first Hub setup (see docker/kuma/README.md).
-      # Until then the agent logs "token not set" and stays idle, which is harmless.
-      TOKEN: ${BESZEL_TOKEN:-}
-      KEY: ${BESZEL_KEY:-}
-    restart: unless-stopped
-    deploy:
-      resources:
-        reservations:
-          cpus: "0.1"
-          memory: 64M
-        limits:
-          cpus: "0.5"
-          memory: 200M
-
   # Watchtower: auto-pull CI-built images on push to main (VPS only).
   # Runs only with --profile auto-update, and only updates containers
   # carrying the com.centurylinklabs.watchtower.enable=true label.
@@ -324,4 +281,3 @@ volumes:
   rpcstream-data:
   prefect-data:
   uptime-data:
-  beszel-data:
